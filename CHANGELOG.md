@@ -7,6 +7,12 @@ The project intends to use semantic versioning for tagged releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- On the narrow (mobile) shell, the home screen's model count now refreshes
+  after returning from Library, Remote, or Settings, instead of staying stale
+  until the Choose model page was opened.
+
 ### Changed
 
 - Tagged releases are now published automatically once the Android and Windows

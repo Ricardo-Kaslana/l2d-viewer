@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:live2d_viewer/app.dart';
 import 'package:live2d_viewer/data/settings_repo.dart';
 import 'package:live2d_viewer/pages/home_page.dart';
 import 'package:live2d_viewer/providers/model_provider.dart';
@@ -52,8 +53,12 @@ Widget _harness({
       ],
     ),
     child: MaterialApp(
+      navigatorObservers: [routeObserver],
       home: const HomePage(),
-      routes: {'/library': (_) => const _LibraryProbe()},
+      routes: {
+        '/library': (_) => const _LibraryProbe(),
+        '/settings': (_) => const _SettingsProbe(),
+      },
     ),
   );
 }
@@ -208,6 +213,123 @@ void main() {
     );
     expect(container.read(modelProvider).status, ModelSelectionStatus.ready);
   });
+
+  testWidgets(
+    'narrow shell: returning from Settings refreshes the model count',
+    (tester) async {
+      // Repro for the reported bug: with the narrow (mobile) layout, after
+      // adding or deleting a model the home status text kept the old
+      // count until the user opened the Choose model page. HomePage stays
+      // mounted underneath pushed routes and had no route hook, so nothing
+      // rescanned on return.
+      var models = <ManifestEntry>[];
+      final repo = _TraceRepo(onList: () async => models);
+      final settings = SettingsRepo.empty();
+
+      await tester.binding.setSurfaceSize(const Size(411, 891));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(_harness(repo: repo, settings: settings));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('No models yet'),
+        findsOneWidget,
+        reason: 'starts empty before any model is added',
+      );
+      final callsBefore = repo.calls;
+
+      // Simulate a model appearing on disk (e.g. installed from the
+      // Remote page) while a pushed page is on top.
+      models = const [
+        ManifestEntry(
+          id: 'haru',
+          name: 'Haru',
+          directoryPath: '/storage/emulated/0/Models/haru',
+        ),
+      ];
+
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.text('SETTINGS_PROBE'), findsOneWidget);
+
+      // Return to the home shell.
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      navigator.pop();
+      await tester.pumpAndSettle();
+
+      expect(
+        repo.calls,
+        greaterThan(callsBefore),
+        reason:
+            'returning to the narrow home shell must rescan the library so '
+            'the model count is not stale',
+      );
+      expect(
+        find.textContaining('Library ready (1 model)'),
+        findsOneWidget,
+        reason:
+            'home status text must reflect the newly added model without '
+            'the user opening the Choose model page first',
+      );
+    },
+  );
+
+  testWidgets(
+    'narrow shell: editing custom paths in Settings refreshes the count',
+    (tester) async {
+      // Deletion/removal path: custom paths are edited in Settings, which
+      // mutates the SettingsRepo in place. The FutureProvider never
+      // re-emits, so HomePage must detect the change itself.
+      var models = <ManifestEntry>[];
+      final repo = _TraceRepo(onList: () async => models);
+      final settings = SettingsRepo.empty();
+
+      await tester.binding.setSurfaceSize(const Size(411, 891));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(_harness(repo: repo, settings: settings));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('No models yet'), findsOneWidget);
+
+      // Add a custom path and its model while Settings is open.
+      settings.customModelPaths = <String>['/storage/emulated/0/Models'];
+      models = const [
+        ManifestEntry(
+          id: 'haru',
+          name: 'Haru',
+          directoryPath: '/storage/emulated/0/Models/haru',
+        ),
+      ];
+
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      navigator.pop();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Library ready (1 model)'),
+        findsOneWidget,
+        reason:
+            'HomePage must notice customModelPaths changed and rescan even '
+            'though SettingsRepo does not notify its listeners',
+      );
+
+      // Now remove it again — the count must drop back to zero.
+      settings.customModelPaths = <String>[];
+      models = const [];
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      navigator.pop();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('No models yet'),
+        findsOneWidget,
+        reason: 'removing the custom path must refresh the count back to 0',
+      );
+    },
+  );
 }
 
 class _LibraryProbe extends StatelessWidget {
@@ -215,4 +337,11 @@ class _LibraryProbe extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       const Scaffold(body: Center(child: Text('LIBRARY_PROBE')));
+}
+
+class _SettingsProbe extends StatelessWidget {
+  const _SettingsProbe();
+  @override
+  Widget build(BuildContext context) =>
+      const Scaffold(body: Center(child: Text('SETTINGS_PROBE')));
 }
