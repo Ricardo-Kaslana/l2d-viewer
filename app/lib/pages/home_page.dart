@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../app.dart';
 import '../data/settings_repo.dart';
 import '../providers/model_provider.dart';
 import '../providers/renderer_provider.dart';
@@ -29,48 +30,126 @@ class HomePage extends ConsumerStatefulWidget {
   ConsumerState<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends ConsumerState<HomePage> {
+class _HomePageState extends ConsumerState<HomePage> with RouteAware {
   /// Index of the selected rail destination.
   int _selectedIndex = 0;
 
   /// Whether we've already kicked off the initial library scan from
-  /// this page. `initState` is the only call site — Flutter guarantees
-  /// it runs exactly once per State instance, so this flag is belt-
-  /// and-suspenders against accidental re-entry (e.g. a future
-  /// `didChangeDependencies` adding the same scan). Mirrors the
-  /// dedup logic in `LibraryPage`.
+  /// this page. Guards the two call sites that can both observe
+  /// settings becoming available (`_initialLoad` and `build`) so cold
+  /// start runs exactly one scan. Mirrors the dedup logic in
+  /// `LibraryPage`.
   bool _initialScanScheduled = false;
+
+  /// Custom model paths captured at the last scan.
+  ///
+  /// `SettingsRepo` is a mutable object held by a `FutureProvider` that
+  /// never re-emits, so editing custom paths in Settings produces no
+  /// provider notification. We compare the paths on each build (and on
+  /// `didPopNext`) and rescan when they differ — otherwise the narrow
+  /// shell's "Library ready (N models)" text stays stale until the user
+  /// opens the Library page, which does its own comparison.
+  List<String>? _lastCustomPaths;
+
+  /// Layout mode observed in the most recent build. Used to scope the
+  /// `didPopNext` refresh to the narrow shell: on the wide shell the
+  /// embedded pages own discovery, and HomePage's route also sits under
+  /// dialogs, so an unguarded refresh would rescan on every dialog
+  /// dismissal.
+  LayoutMode _mode = LayoutMode.narrow;
 
   @override
   void initState() {
     super.initState();
-    // Schedule the initial library scan on first mount of HomePage so
-    // the narrow-shell status text ("Library ready (N models)" /
-    // "Loading library…") reflects reality before the user navigates
-    // into Library. Wait for persisted settings first: scanning while
-    // SettingsRepo is still empty would miss every custom model path
-    // and leave Home showing "No models yet" on cold start, even though
-    // the Library page would immediately discover the models.
+    _initialLoad();
+  }
+
+  Future<void> _initialLoad() async {
+    // Wait for persisted settings first: scanning while SettingsRepo is
+    // still empty would miss every custom model path and leave Home
+    // showing "No models yet" on cold start, even though the Library
+    // page would immediately discover the models.
+    SettingsRepo? settings;
+    try {
+      settings = await ref.read(settingsRepoProvider.future);
+    } catch (_) {
+      // Settings failed to load — scan with defaults instead of
+      // leaving Home stuck on "Library idle".
+    }
+    if (!mounted) return;
+    if (settings != null && _lastCustomPaths == null) {
+      _lastCustomPaths = List.of(settings.customModelPaths);
+    }
     if (!_initialScanScheduled) {
       _initialScanScheduled = true;
-      Future.microtask(() async {
-        try {
-          await ref.read(settingsRepoProvider.future);
-        } catch (_) {
-          // Settings failed to load — scan with defaults instead of
-          // leaving Home stuck on "Library idle".
-        }
-        if (!mounted) return;
-        await ref.read(modelProvider.notifier).loadAvailableModels();
-      });
+      // `refreshModels` (latest-wins) so this cannot coalesce into an
+      // in-flight scan that started with empty settings and drop the
+      // custom paths we just awaited.
+      await ref.read(modelProvider.notifier).refreshModels();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != null) {
+      routeObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void dispose() {
+    routeObserver.unsubscribe(this);
+    super.dispose();
+  }
+
+  @override
+  void didPopNext() {
+    // Returning from Library / Remote / Settings on the narrow shell.
+    // Models may have been added or removed, or their custom paths
+    // edited, while that page was on top. Refresh unconditionally so
+    // the home status text does not stay stale until the user opens
+    // Library again. Pre-sync `_lastCustomPaths` so the build-time
+    // comparison below does not schedule a redundant second scan.
+    //
+    // Wide shell: the embedded Library/Remote pages refresh themselves,
+    // and this route also sees dialog pops, so skip the rescan there.
+    if (_mode != LayoutMode.narrow) return;
+    final settings = ref.read(settingsRepoProvider).valueOrNull;
+    if (settings != null) {
+      _lastCustomPaths = List.of(settings.customModelPaths);
+    }
+    ref.read(modelProvider.notifier).refreshModels();
+  }
+
+  /// Rescan when persisted custom paths changed since the last scan.
+  ///
+  /// Called from [build]; `ref.watch` also rebuilds Home when settings
+  /// transition loading → data on cold start. The `_initialScanScheduled`
+  /// guard keeps that transition from racing [_initialLoad].
+  void _syncCustomPaths() {
+    final settings = ref.watch(settingsRepoProvider).valueOrNull;
+    if (settings == null) return;
+    final currentPaths = settings.customModelPaths;
+    if (_lastCustomPaths == null) {
+      _lastCustomPaths = List.of(currentPaths);
+      _initialScanScheduled = true;
+      Future.microtask(() => ref.read(modelProvider.notifier).refreshModels());
+    } else if (!_listEquals(_lastCustomPaths!, currentPaths)) {
+      _lastCustomPaths = List.of(currentPaths);
+      Future.microtask(() => ref.read(modelProvider.notifier).refreshModels());
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    _syncCustomPaths();
     return LayoutBuilder(
       builder: (context, constraints) {
-        switch (AdaptiveLayout.modeFor(constraints)) {
+        final mode = AdaptiveLayout.modeFor(constraints);
+        _mode = mode;
+        switch (mode) {
           case LayoutMode.wide:
             return _wideShell(context, constraints);
           case LayoutMode.narrow:
@@ -367,4 +446,12 @@ class _HomePageState extends ConsumerState<HomePage> {
     };
     return '$m · $r';
   }
+}
+
+bool _listEquals(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
