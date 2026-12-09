@@ -18,6 +18,14 @@ namespace {
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 
+// Minimum width, in logical pixels, of the top-level window's client
+// area. 480dp keeps the shell usable in its single-column layout while
+// still preventing the extreme narrow widths where the bottom control
+// bar and side pane overlap. See `AdaptiveLayout.compactBreakpoint`
+// (720dp) in `app/lib/widgets/adaptive_layout.dart` for the two-pane
+// threshold.
+constexpr int kMinClientWidth = 480;
+
 /// Registry key for app theme preference.
 ///
 /// A value of 0 indicates apps should use dark mode. A non-zero or missing
@@ -195,6 +203,31 @@ Win32Window::MessageHandler(HWND hwnd,
       SetWindowPos(hwnd, nullptr, newRectSize->left, newRectSize->top, newWidth,
                    newHeight, SWP_NOZORDER | SWP_NOACTIVATE);
 
+      return 0;
+    }
+    case WM_GETMINMAXINFO: {
+      // Clamp the minimum tracking width so the desktop window cannot be
+      // dragged narrower than kMinClientWidth logical pixels. Without
+      // this the user can shrink the window until the two-pane shell
+      // collapses and the controls overlap.
+      auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+      UINT dpi = FlutterDesktopGetDpiForHWND(hwnd);
+      if (dpi == 0) dpi = 96;
+      const int min_client_width = Scale(kMinClientWidth, dpi / 96.0);
+
+      // Derive the non-client frame from the window style rather than
+      // from GetWindowRect/GetClientRect: WM_GETMINMAXINFO also arrives
+      // during CreateWindow, before the client area has been laid out.
+      RECT frame = {0, 0, 0, 0};
+      AdjustWindowRectEx(&frame,
+                         static_cast<DWORD>(GetWindowLongPtr(hwnd, GWL_STYLE)),
+                         FALSE,
+                         static_cast<DWORD>(GetWindowLongPtr(hwnd, GWL_EXSTYLE)));
+      const LONG min_window_width =
+          static_cast<LONG>(min_client_width + (frame.right - frame.left));
+      if (info->ptMinTrackSize.x < min_window_width) {
+        info->ptMinTrackSize.x = min_window_width;
+      }
       return 0;
     }
     case WM_SIZE: {

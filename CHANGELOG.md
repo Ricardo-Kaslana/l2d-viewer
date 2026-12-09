@@ -15,6 +15,8 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Changed
 
+- The Windows window now enforces a 480dp minimum client width, so it can no
+  longer be dragged so narrow that the shell's controls overlap.
 - Tagged releases are now published automatically once the Android and Windows
   builds succeed, and the README documents where to download and verify the
   installers.
