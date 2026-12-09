@@ -34,7 +34,15 @@ class Win32Window {
   // consistent size this function will scale the inputted width and height as
   // as appropriate for the default monitor. The window is invisible until
   // |Show| is called. Returns true if the window was created successfully.
-  bool Create(const std::wstring& title, const Point& origin, const Size& size);
+  //
+  // When |center| is true, the window is centered in the work area of the
+  // monitor nearest |origin| instead of being placed at |origin|. |origin| is
+  // still used to pick the monitor, so pass the monitor's top-left corner
+  // (or any point inside it) to control which screen the window opens on.
+  bool Create(const std::wstring& title,
+              const Point& origin,
+              const Size& size,
+              bool center = false);
 
   // Show the current window. Returns true if the window was successfully shown.
   bool Show();
