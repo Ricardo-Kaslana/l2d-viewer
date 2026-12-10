@@ -14,31 +14,52 @@ import 'package:live2d_viewer/providers/renderer_provider.dart';
 import 'package:live2d_viewer/src/rust/render/frame_driver.dart';
 
 class _FakeRendererApi implements RendererApi {
+  int resetCalls = 0;
+  int tapCalls = 0;
+  final List<double> zoomFactors = [];
+  final List<String> triggeredMotions = [];
+  final List<(double, double, int, int)> panDeltas = [];
+
   @override
   Future<void> initialize() async {}
   @override
   Future<ModelLoadResult> loadModel(String path) async =>
-      ModelLoadResult(motionGroups: ['Idle']);
+      ModelLoadResult(motionGroups: ['Idle', 'Wave']);
   @override
-  Future<void> triggerMotion(String group) async {}
+  Future<void> triggerMotion(String group) async {
+    triggeredMotions.add(group);
+  }
+
   @override
-  Future<void> resetGesture() async {}
+  Future<void> resetGesture() async {
+    resetCalls++;
+  }
+
   @override
   Future<void> setTargetFps(int fps) async {}
   @override
-  Future<void> tap() async {}
+  Future<void> tap() async {
+    tapCalls++;
+  }
+
   @override
-  Future<void> zoom(double factor) async {}
+  Future<void> zoom(double factor) async {
+    zoomFactors.add(factor);
+  }
+
   @override
   Future<void> panStart() async {}
   @override
-  Future<void> panDelta(double dx, double dy, int w, int h) async {}
+  Future<void> panDelta(double dx, double dy, int w, int h) async {
+    panDeltas.add((dx, dy, w, h));
+  }
+
   @override
   Future<void> panEnd() async {}
   @override
   Future<void> resize(int width, int height) async {}
   @override
-  Future<List<String>> getMotionGroups() async => ['Idle'];
+  Future<List<String>> getMotionGroups() async => ['Idle', 'Wave'];
   @override
   Future<void> setWindowSize(int width, int height) async {}
   @override
@@ -97,10 +118,11 @@ void main() {
         );
   });
 
-  Widget harness() {
+  Widget harness({_FakeRendererApi? rendererApi, SettingsRepo? settings}) {
+    final api = rendererApi ?? _FakeRendererApi();
     return ProviderScope(
       overrides: [
-        rendererApiProvider.overrideWith((_) => _FakeRendererApi()),
+        rendererApiProvider.overrideWith((_) => api),
         modelRepositoryProvider.overrideWith((_) => _EmptyModelRepository()),
         modelProvider.overrideWith(
           (_) => _PreSelectedModelNotifier(
@@ -108,6 +130,8 @@ void main() {
             '/fake/model.model3.json',
           ),
         ),
+        if (settings != null)
+          settingsRepoProvider.overrideWith((_) async => settings),
       ],
       child: MaterialApp(home: const ViewerPage()),
     );
@@ -207,6 +231,120 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(immersiveCalls.map((c) => c.method), contains('disable'));
+    });
+
+    testWidgets('gesture keys drive reset, zoom, and tap', (tester) async {
+      final api = _FakeRendererApi();
+      await tester.pumpWidget(harness(rendererApi: api));
+      await tester.pumpAndSettle();
+      // loadModel restores the saved gesture through resetGesture.
+      final resetsBefore = api.resetCalls;
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+      await tester.sendKeyEvent(LogicalKeyboardKey.equal);
+      await tester.sendKeyEvent(LogicalKeyboardKey.minus);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+      await tester.pumpAndSettle();
+
+      expect(api.resetCalls, resetsBefore + 1);
+      expect(api.tapCalls, 1);
+      final zoomProduct = api.zoomFactors.fold<double>(
+        1.0,
+        (product, factor) => product * factor,
+      );
+      expect(zoomProduct, closeTo(0.99, 1e-6));
+    });
+
+    testWidgets('digit keys trigger motion groups by index', (tester) async {
+      final api = _FakeRendererApi();
+      await tester.pumpWidget(harness(rendererApi: api));
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.numpad2);
+      await tester.pumpAndSettle();
+
+      expect(api.triggeredMotions, ['Idle', 'Wave']);
+    });
+
+    testWidgets('arrow keys pan using the reported surface size', (
+      tester,
+    ) async {
+      final api = _FakeRendererApi();
+      await tester.pumpWidget(harness(rendererApi: api));
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ViewerPage)),
+      );
+      await container.read(rendererProvider.notifier).setWindowSize(1280, 720);
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+
+      expect(api.panDeltas, isNotEmpty);
+      final (dx, dy, width, height) = api.panDeltas.last;
+      expect(dx, greaterThan(0));
+      expect(dy, 0);
+      expect(width, 1280);
+      expect(height, 720);
+    });
+
+    testWidgets('F toggles and persists the FPS overlay setting', (
+      tester,
+    ) async {
+      final settings = SettingsRepo.empty();
+      await tester.pumpWidget(harness(settings: settings));
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      // Let the settings debounce timer fire so no fake timer outlives
+      // the test.
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(settings.showFps, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(settings.showFps, isFalse);
+    });
+
+    testWidgets('H toggles no-UI mode in fullscreen', (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBar), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBar), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBar), findsOneWidget);
+    });
+
+    testWidgets('F1 opens the keyboard shortcut help dialog', (tester) async {
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f1);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Keyboard shortcuts'), findsOneWidget);
+      expect(find.text('Pan (hold Shift for larger steps)'), findsOneWidget);
+
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(find.text('Keyboard shortcuts'), findsNothing);
     });
   });
 

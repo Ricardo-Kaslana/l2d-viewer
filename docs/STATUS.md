@@ -15,6 +15,7 @@
 | Rust model runtime | Working | Cubism-compatible parsing, motions, physics, clipping masks, and pose handling use the vendored Mocari 0.4.0 patch. |
 | Two-pass rendering | Working | Mask pass before model pass; clipping semantics preserved by Mocari. |
 | Zoom / pan / reset | Working | Viewer gestures and `render_poc` share fit/gesture math. Wheel zoom, drag pan, reset, keyboard shortcuts. |
+| Viewer shortcuts | Working (desktop) | Reset, zoom, arrow pan, tap, motion groups 1-9, FPS, no-UI, fullscreen, and an F1 help dialog. Hardware keyboards on Android are not a tested target. |
 | Motion selection | Working | Motion groups are exposed through FRB; the Viewer lists and triggers groups. |
 | Fullscreen | Working (Windows) | Immersive fullscreen channel, F11/Esc, overlay panel, and a no-UI mode that hides the shell and cursor. Android immersive mode exists; stress testing remains manual. |
 | FPS cap and overlay | Working | Persisted 30/60/120/unlimited cap; optional live FPS overlay. |

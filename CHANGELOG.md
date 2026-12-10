@@ -9,6 +9,11 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Added
 
+- Viewer keyboard shortcuts now cover reset, zoom, arrow-key panning,
+  tap, motion groups 1-9, the FPS overlay, fullscreen no-UI mode, and
+  fullscreen. Press F1 or the keyboard icon for the in-app shortcut list.
+  One-shot actions ignore key repeat, and gesture shortcuts require a
+  loaded model.
 - The Windows fullscreen viewer now has a no-UI mode: choose **Hide UI** in
   the hover sidebar to hide the navigation rail, viewer header, badges, hover
   hot zone, and mouse cursor so only the model remains. Press Esc or click the

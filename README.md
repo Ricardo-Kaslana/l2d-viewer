@@ -74,6 +74,25 @@ The application ships without models; see
   cap.
 - Ships with no Live2D model assets. You bring a model you are licensed to use.
 
+## Keyboard shortcuts
+
+Shortcuts work while the Viewer has focus. Press **F1** (or the keyboard
+icon in the toolbar) to show the same list in the app.
+
+| Key | Action |
+| --- | --- |
+| `R` | Reset zoom and pan |
+| `+` / `=` | Zoom in |
+| `-` | Zoom out |
+| Arrow keys | Pan (hold Shift for larger steps) |
+| `T` | Tap gesture |
+| `1`-`9` | Trigger motion group 1-9 |
+| `F` | Toggle the FPS overlay |
+| `H` | Hide or restore the UI in fullscreen |
+| `F11` | Toggle fullscreen |
+| `Esc` | Restore the UI, then leave fullscreen |
+| `F1` | Show the shortcut list |
+
 ## Supported platforms
 
 | Platform | Status | Notes |

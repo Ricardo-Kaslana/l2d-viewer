@@ -156,7 +156,10 @@ Before claiming a rendering change is verified, run the applicable checks:
    viewer header, badges, hover hot zone, and cursor are gone and the model
    fills the window. Press Esc once to restore the UI and again to leave
    fullscreen; also confirm a tap on the model restores the UI.
-5. Model switch/reload several times without a process exit.
+5. Exercise the viewer shortcuts: R, +/- , arrow keys, T, 1-9, F, H,
+   F11/Esc, and F1. Confirm one-shot toggles do not repeat and shortcut
+   actions are disabled when no model is loaded.
+6. Model switch/reload several times without a process exit.
 
 ### Android
 

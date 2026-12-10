@@ -27,6 +27,44 @@ bool debugForceFullscreenAvailable = false;
 bool get _fullscreenAvailable =>
     debugForceFullscreenAvailable || Platform.isWindows;
 
+/// Keyboard shortcuts listed in the viewer's help dialog. Keep this list
+/// in sync with `_ViewerPageState._withKeyboardShortcuts`.
+const List<(String, String)> _viewerShortcutHelp = [
+  ('R', 'Reset zoom and pan'),
+  ('+ / =', 'Zoom in'),
+  ('-', 'Zoom out'),
+  ('Arrow keys', 'Pan (hold Shift for larger steps)'),
+  ('T', 'Tap gesture'),
+  ('1-9', 'Trigger motion group 1-9'),
+  ('F', 'Toggle the FPS overlay'),
+  ('H', 'Hide / restore the UI (fullscreen)'),
+  ('F11', 'Toggle fullscreen'),
+  ('Esc', 'Restore the UI, then leave fullscreen'),
+  ('F1', 'Show this shortcut list'),
+];
+
+/// Digit and numpad keys that select motion groups 1-9.
+const List<LogicalKeyboardKey> _motionKeys = [
+  LogicalKeyboardKey.digit1,
+  LogicalKeyboardKey.digit2,
+  LogicalKeyboardKey.digit3,
+  LogicalKeyboardKey.digit4,
+  LogicalKeyboardKey.digit5,
+  LogicalKeyboardKey.digit6,
+  LogicalKeyboardKey.digit7,
+  LogicalKeyboardKey.digit8,
+  LogicalKeyboardKey.digit9,
+  LogicalKeyboardKey.numpad1,
+  LogicalKeyboardKey.numpad2,
+  LogicalKeyboardKey.numpad3,
+  LogicalKeyboardKey.numpad4,
+  LogicalKeyboardKey.numpad5,
+  LogicalKeyboardKey.numpad6,
+  LogicalKeyboardKey.numpad7,
+  LogicalKeyboardKey.numpad8,
+  LogicalKeyboardKey.numpad9,
+];
+
 /// Model viewer page.
 ///
 /// Displays the render surface as a [Texture] widget driven by the Rust
@@ -310,6 +348,12 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
                         visualDensity: VisualDensity.compact,
                       ),
                     IconButton(
+                      icon: const Icon(Icons.keyboard_outlined, size: 20),
+                      tooltip: 'Keyboard shortcuts (F1)',
+                      onPressed: _showShortcutHelp,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    IconButton(
                       icon: Icon(
                         _isFullscreen
                             ? Icons.fullscreen_exit
@@ -354,6 +398,11 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
                     tooltip: 'Hide UI (Esc to restore)',
                     onPressed: () => _setNoUi(true),
                   ),
+                IconButton(
+                  icon: const Icon(Icons.keyboard_outlined),
+                  tooltip: 'Keyboard shortcuts (F1)',
+                  onPressed: _showShortcutHelp,
+                ),
               ],
             ),
       body: _withKeyboardShortcuts(body),
@@ -368,26 +417,65 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
         if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
           return KeyEventResult.ignored;
         }
+        final repeated = event is KeyRepeatEvent;
+        final renderer = ref.read(rendererProvider);
         final notifier = ref.read(rendererProvider.notifier);
-        switch (event.logicalKey) {
+        final key = event.logicalKey;
+
+        // Digit and numpad keys trigger motion groups directly. Repeat
+        // events are swallowed so holding a digit cannot retrigger it.
+        final motionIndex = _motionKeys.indexOf(key);
+        if (motionIndex >= 0) {
+          if (!repeated) {
+            _triggerMotionByIndex(motionIndex % 9);
+          }
+          return KeyEventResult.handled;
+        }
+
+        switch (key) {
           case LogicalKeyboardKey.keyR:
-            notifier.resetGesture();
+            if (!repeated && renderer.isModelLoaded) {
+              notifier.resetGesture();
+            }
             return KeyEventResult.handled;
           case LogicalKeyboardKey.equal:
           case LogicalKeyboardKey.numpadAdd:
-            notifier.zoom(1.1);
+            if (renderer.isModelLoaded) notifier.zoom(1.1);
             return KeyEventResult.handled;
           case LogicalKeyboardKey.minus:
           case LogicalKeyboardKey.numpadSubtract:
-            notifier.zoom(0.9);
+            if (renderer.isModelLoaded) notifier.zoom(0.9);
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.arrowLeft:
+            _panByKeyboard(-1, 0);
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.arrowRight:
+            _panByKeyboard(1, 0);
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.arrowUp:
+            _panByKeyboard(0, -1);
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.arrowDown:
+            _panByKeyboard(0, 1);
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.keyT:
+            if (!repeated && renderer.isModelLoaded) notifier.tap();
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.keyF:
+            if (!repeated) _toggleFpsOverlay();
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.keyH:
+            if (!repeated && _isFullscreen) _setNoUi(!_noUi);
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.f1:
+            if (!repeated) _showShortcutHelp();
             return KeyEventResult.handled;
           case LogicalKeyboardKey.f11:
-            if (_fullscreenAvailable) {
-              _toggleFullscreen();
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
+            if (!_fullscreenAvailable) return KeyEventResult.ignored;
+            if (!repeated) _toggleFullscreen();
+            return KeyEventResult.handled;
           case LogicalKeyboardKey.escape:
+            if (repeated) return KeyEventResult.handled;
             if (_noUi) {
               _setNoUi(false);
               return KeyEventResult.handled;
@@ -941,6 +1029,82 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
       case RendererStatus.idle:
         return 'Selected: $modelName';
     }
+  }
+
+  void _triggerMotionByIndex(int index) {
+    final renderer = ref.read(rendererProvider);
+    if (!renderer.isModelLoaded) return;
+    final groups = renderer.motionGroups;
+    if (index < 0 || index >= groups.length) return;
+    ref.read(rendererProvider.notifier).triggerMotion(groups[index]);
+  }
+
+  void _panByKeyboard(double dx, double dy) {
+    if (!ref.read(rendererProvider).isModelLoaded) return;
+    final step = HardwareKeyboard.instance.isShiftPressed ? 120.0 : 30.0;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    ref.read(rendererProvider.notifier).panBy(dx * step, dy * step, dpr);
+  }
+
+  void _toggleFpsOverlay() {
+    final settings = ref.read(settingsRepoProvider).valueOrNull;
+    if (settings == null) return;
+    setState(() => settings.showFps = !settings.showFps);
+    settings.save().catchError((Object e) {
+      debugLog('[viewer] FPS overlay save failed: $e');
+    });
+  }
+
+  Future<void> _showShortcutHelp() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return AlertDialog(
+          title: const Text('Keyboard shortcuts'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final (keys, description) in _viewerShortcutHelp)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 110,
+                            child: Text(
+                              keys,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              description,
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   /// Column with motions + gesture controls (wide layout only).

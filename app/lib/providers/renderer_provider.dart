@@ -703,6 +703,26 @@ class RendererNotifier extends StateNotifier<RendererState> {
     }
   }
 
+  /// Apply a pan delta from a keyboard shortcut.
+  ///
+  /// Keyboard deltas are expressed in logical pixels; convert them to the
+  /// physical surface coordinates [panDelta] expects. No-op until the
+  /// render area has reported its size through [setWindowSize].
+  Future<void> panBy(
+    double dxLogical,
+    double dyLogical,
+    double devicePixelRatio,
+  ) {
+    final size = _lastSize;
+    if (size == null) return Future<void>.value();
+    return panDelta(
+      dxLogical * devicePixelRatio,
+      dyLogical * devicePixelRatio,
+      size.$1,
+      size.$2,
+    );
+  }
+
   /// Notify the renderer of a surface resize.
   Future<void> resize(int width, int height) async {
     try {
