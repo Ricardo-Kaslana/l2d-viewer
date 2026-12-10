@@ -60,11 +60,15 @@ bool get _fullscreenAvailable =>
 ///     `Texture(textureId: textureId)`.
 ///   * On dispose the frame loop is stopped and the texture unregistered.
 class ViewerPage extends ConsumerStatefulWidget {
-  const ViewerPage({super.key, this.embedded = false});
+  const ViewerPage({super.key, this.embedded = false, this.onNoUiChanged});
 
   /// When `true`, the page omits the AppBar and inner Scaffold padding
   /// so it can sit flush inside the wide Windows shell's right pane.
   final bool embedded;
+
+  /// Notifies the hosting desktop shell when fullscreen no-UI mode is
+  /// entered or left, so the shell can hide its navigation rail too.
+  final ValueChanged<bool>? onNoUiChanged;
 
   @override
   ConsumerState<ViewerPage> createState() => _ViewerPageState();
@@ -85,6 +89,16 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
   /// Whether the overlay control panel is visible (fullscreen mode only).
   bool _panelVisible = false;
   Timer? _panelHideTimer;
+
+  /// Fullscreen no-UI mode: every overlay (panel, badges, shell header,
+  /// navigation rail, cursor) is hidden until Esc or a tap restores it.
+  bool _noUi = false;
+
+  /// Keeps keyboard shortcuts alive while no-UI mode has removed the
+  /// button that was previously focused.
+  final FocusNode _shortcutFocusNode = FocusNode(
+    debugLabel: 'viewer-shortcuts',
+  );
 
   /// Show the controls (if hidden) and re-arm the auto-hide timer.
   void _scheduleHideControls() {
@@ -111,10 +125,12 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
 
   void _toggleFullscreen() {
     if (!_fullscreenAvailable) return;
-    setState(() => _isFullscreen = !_isFullscreen);
-    if (_isFullscreen) {
+    final entering = !_isFullscreen;
+    setState(() => _isFullscreen = entering);
+    if (entering) {
       _immersive?.enable().catchError((Object _) {});
     } else {
+      _setNoUi(false);
       _immersive?.disable().catchError((Object _) {});
     }
   }
@@ -122,10 +138,34 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
   void _exitFullscreen() {
     if (!_isFullscreen) return;
     setState(() => _isFullscreen = false);
+    _setNoUi(false);
     _immersive?.disable().catchError((Object _) {});
   }
 
+  /// Enter or leave the fullscreen no-UI mode.
+  ///
+  /// No-UI is scoped to fullscreen: leaving fullscreen always clears it,
+  /// so a stale value cannot hide the desktop shell after a resize.
+  void _setNoUi(bool enabled) {
+    if (enabled && !_isFullscreen) return;
+    if (_noUi == enabled) return;
+    _panelHideTimer?.cancel();
+    setState(() {
+      _noUi = enabled;
+      if (enabled) _panelVisible = false;
+    });
+    widget.onNoUiChanged?.call(enabled);
+    if (enabled) {
+      // The panel button that triggered this mode is gone. Move focus
+      // back to the shortcut handler so Esc can always restore the UI.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _shortcutFocusNode.requestFocus();
+      });
+    }
+  }
+
   void _showOverlayPanel() {
+    if (_noUi) return;
     _panelHideTimer?.cancel();
     if (!_panelVisible && mounted) {
       setState(() => _panelVisible = true);
@@ -160,6 +200,7 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
   void dispose() {
     _hideControlsTimer?.cancel();
     _panelHideTimer?.cancel();
+    _shortcutFocusNode.dispose();
     WidgetsBinding.instance.removeObserver(this);
     if (Platform.isAndroid || (_fullscreenAvailable && _isFullscreen)) {
       _immersive?.disable().catchError((Object _) {});
@@ -230,6 +271,7 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
     final renderer = ref.watch(rendererProvider);
     final model = ref.watch(modelProvider);
     final theme = Theme.of(context);
+    final hideChrome = _isFullscreen && _noUi;
     final body = LayoutBuilder(
       builder: (context, constraints) {
         switch (AdaptiveLayout.modeFor(constraints)) {
@@ -245,7 +287,7 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
       return _withKeyboardShortcuts(
         Column(
           children: [
-            if (_fullscreenAvailable)
+            if (_fullscreenAvailable && !hideChrome)
               SizedBox(
                 height: 40,
                 child: Row(
@@ -257,6 +299,16 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
                       onPressed: () => _initializeAndLoad(),
                       visualDensity: VisualDensity.compact,
                     ),
+                    if (_isFullscreen)
+                      IconButton(
+                        icon: const Icon(
+                          Icons.visibility_off_outlined,
+                          size: 20,
+                        ),
+                        tooltip: 'Hide UI (Esc to restore)',
+                        onPressed: () => _setNoUi(true),
+                        visualDensity: VisualDensity.compact,
+                      ),
                     IconButton(
                       icon: Icon(
                         _isFullscreen
@@ -278,30 +330,39 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
       );
     }
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Viewer'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Reload model',
-            onPressed: () => _initializeAndLoad(),
-          ),
-          if (_fullscreenAvailable)
-            IconButton(
-              icon: Icon(
-                _isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-              ),
-              tooltip: _isFullscreen ? 'Exit fullscreen' : 'Fullscreen',
-              onPressed: _toggleFullscreen,
+      appBar: hideChrome
+          ? null
+          : AppBar(
+              title: const Text('Viewer'),
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.refresh),
+                  tooltip: 'Reload model',
+                  onPressed: () => _initializeAndLoad(),
+                ),
+                if (_fullscreenAvailable)
+                  IconButton(
+                    icon: Icon(
+                      _isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                    ),
+                    tooltip: _isFullscreen ? 'Exit fullscreen' : 'Fullscreen',
+                    onPressed: _toggleFullscreen,
+                  ),
+                if (_isFullscreen)
+                  IconButton(
+                    icon: const Icon(Icons.visibility_off_outlined),
+                    tooltip: 'Hide UI (Esc to restore)',
+                    onPressed: () => _setNoUi(true),
+                  ),
+              ],
             ),
-        ],
-      ),
       body: _withKeyboardShortcuts(body),
     );
   }
 
   Widget _withKeyboardShortcuts(Widget child) {
     return Focus(
+      focusNode: _shortcutFocusNode,
       autofocus: true,
       onKeyEvent: (node, event) {
         if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -327,6 +388,10 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
             }
             return KeyEventResult.ignored;
           case LogicalKeyboardKey.escape:
+            if (_noUi) {
+              _setNoUi(false);
+              return KeyEventResult.handled;
+            }
             if (_isFullscreen) {
               _exitFullscreen();
               return KeyEventResult.handled;
@@ -389,6 +454,11 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
     ModelState model,
     ThemeData theme,
   ) {
+    if (_noUi) {
+      // Nothing but the model: no hot zone, panel, badges, error banner,
+      // or mouse cursor. Esc or a tap on the surface restores the UI.
+      return _noUiView(renderer);
+    }
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -444,6 +514,7 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
                           renderer: renderer,
                           theme: theme,
                           scrollable: true,
+                          onHideUi: () => _setNoUi(true),
                         ),
                       ),
                     ),
@@ -469,6 +540,12 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
     ModelState model,
     ThemeData theme,
   ) {
+    if (_isFullscreen && _noUi) {
+      // A Windows window can be narrow enough to use this layout while
+      // still entering borderless fullscreen. Honor no-UI here too so
+      // the floating bar and badges cannot reappear.
+      return _noUiView(renderer);
+    }
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -698,6 +775,39 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
     _showMotionBottomSheet(context, groups, notifier);
   }
 
+  /// Bare render surface for fullscreen no-UI mode.
+  ///
+  /// Deliberately skips the model-name/FPS badges and the placeholder
+  /// grid so no Flutter chrome is drawn over the model. A tap restores
+  /// the UI; scroll-to-zoom still works.
+  Widget _noUiView(RendererState renderer) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.none,
+      child: _noUiRenderArea(renderer),
+    );
+  }
+
+  Widget _noUiRenderArea(RendererState renderer) {
+    final textureId = renderer.textureId;
+    if (textureId == null || textureId < 0) {
+      return const ColoredBox(color: Colors.black);
+    }
+    final notifier = ref.read(rendererProvider.notifier);
+    return Listener(
+      onPointerSignal: (event) {
+        if (event is PointerScrollEvent) {
+          final factor = event.scrollDelta.dy < 0 ? 1.1 : 0.9;
+          notifier.zoom(factor);
+        }
+      },
+      child: _LiveRenderSurface(
+        textureId: textureId,
+        notifier: notifier,
+        onTap: () => _setNoUi(false),
+      ),
+    );
+  }
+
   Widget _renderArea(
     BuildContext context,
     RendererState renderer,
@@ -846,6 +956,7 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
     required RendererState renderer,
     required ThemeData theme,
     required bool scrollable,
+    VoidCallback? onHideUi,
   }) {
     final notifier = ref.read(rendererProvider.notifier);
     final hasModel = renderer.isModelLoaded;
@@ -909,6 +1020,17 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
                   ),
                 ],
               ),
+              if (onHideUi != null) ...[
+                const SizedBox(height: 12),
+                Tooltip(
+                  message: 'Esc or click the model to restore the UI',
+                  child: OutlinedButton.icon(
+                    onPressed: onHideUi,
+                    icon: const Icon(Icons.visibility_off_outlined),
+                    label: const Text('Hide UI'),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

@@ -7,6 +7,13 @@ The project intends to use semantic versioning for tagged releases.
 
 ## [Unreleased]
 
+### Added
+
+- The Windows fullscreen viewer now has a no-UI mode: choose **Hide UI** in
+  the hover sidebar to hide the navigation rail, viewer header, badges, hover
+  hot zone, and mouse cursor so only the model remains. Press Esc or click the
+  model to restore the UI; Esc again leaves fullscreen.
+
 ### Fixed
 
 - The Windows fullscreen viewer's hover sidebar now uses the app's themed

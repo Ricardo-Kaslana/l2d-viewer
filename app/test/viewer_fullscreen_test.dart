@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:live2d_viewer/data/settings_repo.dart';
+import 'package:live2d_viewer/pages/home_page.dart';
 import 'package:live2d_viewer/pages/viewer_page.dart';
 import 'package:live2d_viewer/providers/model_provider.dart';
 import 'package:live2d_viewer/providers/renderer_provider.dart';
@@ -108,6 +110,17 @@ void main() {
         ),
       ],
       child: MaterialApp(home: const ViewerPage()),
+    );
+  }
+
+  Widget shellHarness() {
+    return ProviderScope(
+      overrides: [
+        rendererApiProvider.overrideWith((_) => _FakeRendererApi()),
+        modelRepositoryProvider.overrideWith((_) => _EmptyModelRepository()),
+        settingsRepoProvider.overrideWith((_) async => SettingsRepo.empty()),
+      ],
+      child: const MaterialApp(home: HomePage()),
     );
   }
 
@@ -287,6 +300,149 @@ void main() {
       );
       final appTheme = Theme.of(tester.element(find.byType(Scaffold)));
       expect(panel.color, appTheme.colorScheme.surfaceContainerLow);
+    });
+
+    testWidgets('Hide UI removes all overlays and Esc restores them', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: const Offset(5, 360));
+      addTearDown(gesture.removePointer);
+      await tester.pump();
+      await gesture.moveTo(const Offset(5, 360));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Hide UI'));
+      await tester.pumpAndSettle();
+
+      // No panel, AppBar, badges, placeholder, or mouse cursor.
+      expect(find.text('Gestures'), findsNothing);
+      expect(find.text('Hide UI'), findsNothing);
+      expect(find.byType(AppBar), findsNothing);
+      expect(find.byIcon(Icons.fullscreen_exit), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is MouseRegion && widget.cursor == SystemMouseCursors.none,
+        ),
+        findsOneWidget,
+      );
+
+      // The left-edge hot zone is gone, so hovering cannot reveal the
+      // panel while no-UI mode is active.
+      await gesture.moveTo(const Offset(5, 360));
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(find.text('Gestures'), findsNothing);
+
+      // First Esc restores the UI but stays fullscreen.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.byIcon(Icons.fullscreen_exit), findsOneWidget);
+      expect(immersiveCalls.map((c) => c.method), isNot(contains('disable')));
+
+      // Second Esc leaves fullscreen.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(immersiveCalls.map((c) => c.method), contains('disable'));
+    });
+
+    testWidgets('shell hides its navigation rail in no-UI mode', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(shellHarness());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('rail-item-Viewer')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rail-item-Library')), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+
+      // The embedded viewer's hot zone starts after the 220dp rail and
+      // its 1dp divider.
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: const Offset(230, 360));
+      addTearDown(gesture.removePointer);
+      await tester.pump();
+      await gesture.moveTo(const Offset(230, 360));
+      await tester.pumpAndSettle();
+      expect(find.text('Gestures'), findsOneWidget);
+
+      await tester.tap(find.text('Hide UI'));
+      await tester.pumpAndSettle();
+
+      // The rail and the embedded reload/fullscreen header are gone.
+      expect(find.byKey(const Key('rail-item-Library')), findsNothing);
+      expect(find.byIcon(Icons.fullscreen_exit), findsNothing);
+      expect(find.text('Gestures'), findsNothing);
+
+      // First Esc restores the UI (still fullscreen).
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rail-item-Library')), findsOneWidget);
+      expect(find.byIcon(Icons.fullscreen_exit), findsOneWidget);
+      expect(immersiveCalls.map((c) => c.method), isNot(contains('disable')));
+
+      // Second Esc leaves fullscreen.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(immersiveCalls.map((c) => c.method), contains('disable'));
+    });
+
+    testWidgets('no-UI state does not leak across a narrow resize', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(shellHarness());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('rail-item-Viewer')));
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: const Offset(230, 360));
+      addTearDown(gesture.removePointer);
+      await tester.pump();
+      await gesture.moveTo(const Offset(230, 360));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hide UI'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rail-item-Library')), findsNothing);
+
+      // Shrink below the wide breakpoint, then grow back. The embedded
+      // Viewer is disposed during the resize; its no-UI state must not
+      // leave the wide shell without navigation.
+      tester.view.physicalSize = const Size(600, 800);
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(1280, 720);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('rail-item-Library')), findsOneWidget);
+      expect(find.byIcon(Icons.fullscreen), findsOneWidget);
     });
 
     testWidgets('overlay panel has fullscreen exit button', (tester) async {

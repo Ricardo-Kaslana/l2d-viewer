@@ -152,7 +152,11 @@ Before claiming a rendering change is verified, run the applicable checks:
 2. Five slow resize drags, five maximize/restore cycles, and a cross-monitor
    move.
 3. Thirty seconds of rapid hover over motion chips and zoom buttons.
-4. Model switch/reload several times without a process exit.
+4. Enter fullscreen, choose **Hide UI**, and confirm the navigation rail,
+   viewer header, badges, hover hot zone, and cursor are gone and the model
+   fills the window. Press Esc once to restore the UI and again to leave
+   fullscreen; also confirm a tap on the model restores the UI.
+5. Model switch/reload several times without a process exit.
 
 ### Android
 

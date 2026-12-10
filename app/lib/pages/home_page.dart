@@ -58,6 +58,10 @@ class _HomePageState extends ConsumerState<HomePage> with RouteAware {
   /// dismissal.
   LayoutMode _mode = LayoutMode.narrow;
 
+  /// True while the embedded Viewer is in fullscreen no-UI mode. The
+  /// navigation rail is removed so the model can fill the whole window.
+  bool _viewerNoUi = false;
+
   @override
   void initState() {
     super.initState();
@@ -153,6 +157,11 @@ class _HomePageState extends ConsumerState<HomePage> with RouteAware {
           case LayoutMode.wide:
             return _wideShell(context, constraints);
           case LayoutMode.narrow:
+            // The embedded Viewer is disposed by this mode change, so its
+            // no-UI state can never legitimately survive here. Clear it
+            // while rebuilding (no setState: the narrow shell ignores it)
+            // so resizing back to wide starts with the rail visible.
+            _viewerNoUi = false;
             return _narrowShell(context);
         }
       },
@@ -162,11 +171,14 @@ class _HomePageState extends ConsumerState<HomePage> with RouteAware {
   /// Two-pane Windows desktop shell.
   Widget _wideShell(BuildContext context, BoxConstraints constraints) {
     final theme = Theme.of(context);
+    final viewerNoUi = _selectedIndex == 1 && _viewerNoUi;
     return Scaffold(
       body: Row(
         children: [
-          _navRail(context, theme),
-          VerticalDivider(width: 1, color: theme.colorScheme.outlineVariant),
+          if (!viewerNoUi) ...[
+            _navRail(context, theme),
+            VerticalDivider(width: 1, color: theme.colorScheme.outlineVariant),
+          ],
           Expanded(child: _pageForIndex(_selectedIndex)),
         ],
       ),
@@ -357,7 +369,13 @@ class _HomePageState extends ConsumerState<HomePage> with RouteAware {
       case 0:
         return const LibraryPage(embedded: true);
       case 1:
-        return const ViewerPage(embedded: true);
+        return ViewerPage(
+          embedded: true,
+          onNoUiChanged: (value) {
+            if (_viewerNoUi == value) return;
+            setState(() => _viewerNoUi = value);
+          },
+        );
       case 2:
         return const SettingsPage(embedded: true);
       case 3:

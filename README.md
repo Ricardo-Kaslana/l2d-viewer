@@ -70,7 +70,8 @@ The application ships without models; see
 - Downloads remote ZIP packages with SHA-256 verification, path-traversal
   rejection, size limits, safe extraction, and atomic installation.
 - Persists settings, remembers the last model, and supports zoom, pan, full
-  screen, motion selection, and a configurable FPS cap.
+  screen, a fullscreen no-UI mode, motion selection, and a configurable FPS
+  cap.
 - Ships with no Live2D model assets. You bring a model you are licensed to use.
 
 ## Supported platforms
