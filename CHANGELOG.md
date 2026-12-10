@@ -9,6 +9,10 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Fixed
 
+- On the narrow (mobile) shell, the home screen's product mark is now
+  larger, horizontally centred, and raised above the exact vertical centre
+  instead of sitting against the left edge with equal empty space around the
+  card.
 - On the narrow (mobile) shell, the home screen's model count now refreshes
   after returning from Library, Remote, or Settings, instead of staying stale
   until the Choose model page was opened.

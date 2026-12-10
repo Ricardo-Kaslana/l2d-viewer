@@ -187,10 +187,17 @@ class _HomePageState extends ConsumerState<HomePage> with RouteAware {
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                AppLogo(size: 72, color: theme.colorScheme.primary),
+                // Sit above the exact vertical centre so the mark reads as a
+                // header on tall phones instead of floating mid-screen.
+                const Spacer(),
+                // The column stretches its children to the card width;
+                // keep the mark square so it stays centred instead of
+                // hugging the card's left edge.
+                Center(
+                  child: AppLogo(size: 96, color: theme.colorScheme.primary),
+                ),
                 const SizedBox(height: 24),
                 Text(
                   _statusLine(model, renderer),
@@ -215,6 +222,8 @@ class _HomePageState extends ConsumerState<HomePage> with RouteAware {
                   label: const Text('Settings'),
                   onPressed: () => Navigator.of(context).pushNamed('/settings'),
                 ),
+                // Twice the top spacer's height keeps the block above centre.
+                const Spacer(flex: 2),
               ],
             ),
           ),
