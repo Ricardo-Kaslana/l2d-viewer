@@ -255,6 +255,40 @@ void main() {
       expect(find.text('Gestures'), findsNothing);
     });
 
+    testWidgets('overlay panel uses the app surface color', (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+
+      // Hover to reveal panel.
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: const Offset(5, 360));
+      addTearDown(gesture.removePointer);
+      await tester.pump();
+      await gesture.moveTo(const Offset(5, 360));
+      await tester.pumpAndSettle();
+
+      // The overlay is an app surface, not a black scrim over the render
+      // area; it must use the same surface color as the wide sidebar.
+      final panel = tester.widget<Material>(
+        find.ancestor(
+          of: find.text('Gestures'),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Material && widget.elevation == 8,
+          ),
+        ),
+      );
+      final appTheme = Theme.of(tester.element(find.byType(Scaffold)));
+      expect(panel.color, appTheme.colorScheme.surfaceContainerLow);
+    });
+
     testWidgets('overlay panel has fullscreen exit button', (tester) async {
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;

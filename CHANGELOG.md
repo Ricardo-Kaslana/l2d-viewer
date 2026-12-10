@@ -9,6 +9,9 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Fixed
 
+- The Windows fullscreen viewer's hover sidebar now uses the app's themed
+  surface color instead of a black overlay, matching the wide layout and the
+  rest of the app.
 - On the narrow (mobile) shell, the home screen's product mark is now
   larger, horizontally centred, and raised above the exact vertical centre
   instead of sitting against the left edge with equal empty space around the

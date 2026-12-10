@@ -433,16 +433,16 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
                     duration: const Duration(milliseconds: 250),
                     child: Material(
                       elevation: 8,
-                      color: Colors.black87,
+                      // Match the wide layout's sidebar and the rest of the
+                      // app instead of a black overlay: this panel is an
+                      // app surface, not a scrim over the render area.
+                      color: theme.colorScheme.surfaceContainerLow,
+                      surfaceTintColor: Colors.transparent,
                       child: SafeArea(
                         child: _controlColumn(
                           context: context,
                           renderer: renderer,
-                          theme: theme.copyWith(
-                            colorScheme: theme.colorScheme.copyWith(
-                              surfaceContainerLow: Colors.black87,
-                            ),
-                          ),
+                          theme: theme,
                           scrollable: true,
                         ),
                       ),
