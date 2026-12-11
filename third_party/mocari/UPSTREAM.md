@@ -56,6 +56,7 @@ crate because upstream ships a few CRLF files.
 | `0003-negative-mask-placeholders` | `moc3/drawable.rs`, `tests/moc3_art_meshes.rs` | `drops_negative_mask_indices_from_drawable_mesh`, `drops_all_negative_masks_leaving_drawable_unmasked` | local-only |
 | `0004-texture-mip-chain` | `render/wgpu/{texture,pipeline}.rs` | `texture::tests` (four unit tests, `--features wgpu`) | local-only (quality) |
 | `0005-out-of-range-tolerance` | `core/keyforms.rs`, `moc3/{keyform_bindings,parts}.rs`, `runtime.rs` | four `keyform_bindings::tests`, `parts::out_of_range_part_hides_its_drawables` | local-only; upstream-PR candidate |
+| `0006-degenerate-glue-entries` | `moc3/glues.rs` | `glues::tests::degenerate_self_glue_entries_are_skipped` | local-only (reference-runtime parity) |
 
 Every patch is independently applicable and keeps `cargo check --lib` green;
 no bundling exception is in force. The fixture patch is first so later stages
@@ -104,6 +105,24 @@ them to drawable indices. Regression coverage lives in
 straight-alpha weighted box filtering, and `pipeline.rs` samples trilinearly.
 A plain average would bleed the color of fully transparent texels into edge
 mips and produce dark fringes. Load-time only; no per-frame cost.
+
+### Degenerate glue entries
+
+Some exporters leave a glue entry whose two ends name the same drawable. The
+entry has no effect and the reference runtime ignores it, but upstream rejects
+the pair: `apply_glue_to_mesh_pair` returns `None` when `a == b`,
+`ModelRuntime::new` propagates that through `update_meshes`, and
+`load_model_runtime` reports the whole model as "failed to build drawable
+meshes". `0006` skips such an entry before the intensity interpolation; the
+private pair guard stays as its own contract check, and `connect_dependencies`
+needs no change because a self-edge only makes a drawable depend on its own
+update.
+
+Evidence: in a local AzurLane corpus, 247 of 248 models loaded and `qibolin_2`
+failed only because glue index 3 names drawable 98 on both ends. With `0006` it
+loads (motions=15, parameters=152) and the corpus is 248/248. The unit test
+fails without the patch (`None` instead of `Some(())`); the corpus run is
+asset-gated and local, driven by `crates/mocari_host/examples/sweep_models.rs`.
 
 ### Offscreen compositing (host integration, no vendor patch)
 
@@ -159,6 +178,9 @@ assets to be placed in the gitignored `third_party/mocari/assets/` directory.
   to the tolerance and part-cascade delta (`0005`), and the mip chain survived
   as the new `0004`. Local delta fell from 1688 inserted lines to 540 inserted
   / 146 deleted across 12 files.
+- **After the port.** `0006-degenerate-glue-entries` was added on 2026-12-11
+  from a corpus sweep finding, so the tree now carries six patches; the table
+  above is the current list, this record is history.
 - **Gates.** `bash scripts/vendor-mocari.sh --verify`,
   `cargo test --manifest-path third_party/mocari/Cargo.toml --lib` (8 passed,
   6 ignored), the manifest guard, `cargo test --workspace`, `cargo fmt --all`,

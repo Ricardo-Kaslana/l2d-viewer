@@ -1,0 +1,95 @@
+[mocari] Skip degenerate glue entries instead of failing the model
+
+Problem: `Moc3Glues::apply_changed` returns `None` when a glue entry names the
+same drawable on both ends. `apply_glue_to_mesh_pair` rejects that pair
+explicitly, `ModelRuntime::new` propagates the `None` through `update_meshes`,
+and `load_model_runtime` reports the whole model as "failed to build drawable
+meshes". One authoring leftover therefore makes an otherwise loadable model
+unloadable: model 1 of the 248 in the local AzurLane corpus (`qibolin_2`)
+fails only because glue index 3 names drawable 98 on both ends.
+Change:  skip a glue entry whose two ends are the same drawable, before the
+changed-set filter and the intensity interpolation, and keep the private
+`apply_glue_to_mesh_pair` guard as its own contract check.
+`connect_dependencies` needs no change: a self-edge only makes a drawable
+depend on itself, which is already part of its own update trigger.
+Why here: the glue table is parsed and applied inside this crate, so the host
+cannot filter the entry, and upstream's `mutable_pair` also returns `None` for
+`a == b`, so tolerating the entry needs a decision at the application site.
+Tests:   moc3::glues::tests::degenerate_self_glue_entries_are_skipped (fails
+         without this patch: `None` instead of `Some(())`);
+         `crates/mocari_host/examples/sweep_models.rs` loads `qibolin_2` with
+         this patch applied (asset-gated, local only).
+Upstream: local-only; the reference runtime ignores a self-glued entry
+Refs:    third_party/mocari/UPSTREAM.md (0006)
+
+diff --git a/src/moc3/glues.rs b/src/moc3/glues.rs
+index 08567e1..1fbb54a 100644
+--- a/src/moc3/glues.rs
++++ b/src/moc3/glues.rs
+@@ -214,6 +214,14 @@ impl Moc3Glues {
+ 
+             let mesh_a = usize::try_from(*self.art_mesh_indices_a.get(index)?).ok()?;
+             let mesh_b = usize::try_from(*self.art_mesh_indices_b.get(index)?).ok()?;
++            // Some exporters leave a degenerate glue whose two ends name the
++            // same drawable. Gluing a drawable to itself has no effect and the
++            // reference runtime ignores the entry, so skip it: rejecting it made
++            // `ModelRuntime::new` return `None` and failed the whole model load
++            // (see UPSTREAM.md, patch 0006).
++            if mesh_a == mesh_b {
++                continue;
++            }
+             if let Some(changed) = changed
+                 && !*changed.get(mesh_a)?
+                 && !*changed.get(mesh_b)?
+@@ -357,3 +365,51 @@ fn vertex_position(vertex: Moc3DrawableVertex) -> Vector2 {
+ fn vertex_with_position(vertex: Moc3DrawableVertex, position: Vector2) -> Moc3DrawableVertex {
+     Moc3DrawableVertex::new([position.x(), position.y()], vertex.uv())
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn triangle(positions: [[f32; 2]; 3]) -> Moc3DrawableMesh {
++        let vertices = positions
++            .iter()
++            .map(|position| Moc3DrawableVertex::new(*position, [0.0, 0.0]))
++            .collect();
++        Moc3DrawableMesh::from_parts_with_render_order(
++            0,
++            0,
++            1.0,
++            0.0,
++            0,
++            vertices,
++            vec![0, 1, 2],
++            Vec::new(),
++        )
++    }
++
++    /// A glue whose two ends name the same drawable is a degenerate authoring
++    /// leftover (`qibolin_2` in the AzurLane corpus has one). The entry has no
++    /// effect, so it must be skipped rather than fail the whole model load.
++    #[test]
++    fn degenerate_self_glue_entries_are_skipped() {
++        let glues = Moc3Glues::from_parts(
++            vec![-1],
++            vec![0],
++            vec![1],
++            vec![0],
++            vec![0],
++            vec![0],
++            vec![2],
++            vec![0.5, 0.5],
++            vec![0, 1],
++            vec![1.0],
++        )
++        .expect("self-glue metadata is well formed");
++        let bindings = Moc3KeyformBindings::from_single_binding(&[1.0], 0.25);
++        let mut meshes = vec![triangle([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])];
++        let before = meshes[0].vertices().to_vec();
++
++        assert_eq!(glues.apply(&mut meshes, &bindings, &[1.0]), Some(()));
++        assert_eq!(meshes[0].vertices(), before.as_slice());
++    }
++}

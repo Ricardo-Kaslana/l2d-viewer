@@ -3,3 +3,4 @@
 0003-negative-mask-placeholders.patch
 0004-texture-mip-chain.patch
 0005-out-of-range-tolerance.patch
+0006-degenerate-glue-entries.patch

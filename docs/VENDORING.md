@@ -80,7 +80,7 @@ Rules are numbered so reviews and postmortems can cite them.
 | **S2** | Same as S1, with every local patch having an upstream issue or PR, and ≤ 2 remaining | Low | long-term |
 | **S3** | Dedicated fork with allocated maintenance budget | Highest, explicit decision | escape hatch |
 
-The project is at **S1**: five patches on the 0.4.2 baseline, replay verified
+The project is at **S1**: six patches on the 0.4.2 baseline, replay verified
 byte for byte against the constructed tree. Section 17 records the migration,
 the 0.4.2 upgrade, and the remaining gaps.
 
@@ -383,8 +383,9 @@ is how a fork rots.
 **S0 → S1 completed 2026-12-11.**
 **0.4.0 → 0.4.2 upgrade completed 2026-12-11.**
 
-- Five patches under `third_party/mocari/patches/`, ordered by `series`, on the
-  0.4.2 baseline.
+- Six patches under `third_party/mocari/patches/`, ordered by `series`, on the
+  0.4.2 baseline. `0006` (degenerate glue entries) came from a corpus sweep on
+  2026-12-11, after the port below.
 - `scripts/vendor-mocari.sh` and `.ps1` rebuild the tree and support
   `--verify`; the pinned `mocari-0.4.2.crate` is committed under `upstream/`
   so replay is hermetic. The bash loop keeps a final series entry that lacks a
@@ -412,9 +413,10 @@ Remaining work, in order:
 1. Open the upstream issue or PR for the parameter-derived tolerance, link it
    from the `0005` header and `UPSTREAM.md`, and move that patch from
    `local-only` to `upstream-issue`.
-2. Run the asset-gated gates with a licensed model and record the manual GPU
-   and Android checks before a release tag (V8). The 0.4.2 port was verified
-   model-less.
+2. Record the manual GPU (Windows D3D12 viewer) and Android checks before a
+   release tag (V8). The asset-gated gate has now run against a local corpus:
+   on 2026-12-11 the eight host `#[ignore]`d tests passed and a 248-model sweep
+   loaded 248/248 with `0006`. The 0.4.2 port itself was verified model-less.
 3. Wire the remaining 0.4.2 capabilities: lip sync and motion events (sound
    cues). Offscreen compositing, blend shapes, the motion manager, the
    animator's blink/breath/look-at controllers, pointer-driven gaze, the
@@ -433,7 +435,7 @@ Remaining work, in order:
 | Dependency contract | edition 2024, `wgpu` 30.0.0, optional `wgpu` feature |
 | Integration point | root `Cargo.toml` `[patch.crates-io]` → `third_party/mocari` |
 | Pinned archive | `third_party/mocari/upstream/mocari-0.4.2.crate` (checksum above) |
-| Patch set | `third_party/mocari/patches/series`, five patches |
+| Patch set | `third_party/mocari/patches/series`, six patches |
 
 Upstream publishes no CHANGELOG, so release notes are derived from crate
 diffs; record what was reviewed in `UPSTREAM.md` rather than trusting memory.
@@ -445,6 +447,7 @@ diffs; record what was reviewed in `UPSTREAM.md` rather than trusting memory.
 | Cubism out-of-range disable semantics: hide mesh/part/deformer when a bound parameter leaves the key range (± tolerance), cascading through parents | upstream 0.4.2 mechanism (`keyform_bindings`, `mesh_build`, `deformers`); local tolerance and part cascade in `0005` | `keyform_bindings::tests` (single/multi-key boundaries, snap epsilon, empty band), `parts::tests::out_of_range_part_hides_its_drawables`, per-drawable differential |
 | Parameter-derived out-of-range tolerance (`10^-decimal_places`, not a fixed 0.001) | `keyform_bindings` (`snap_epsilon`), `core/keyforms` (`keyform_axis_in_range`) | `keyform_bindings::tests::snap_epsilon_matches_parameter_decimal_places` and the boundary tests |
 | Negative drawable-mask placeholders (`-1` = no mask) are dropped rather than rejected | `moc3/drawable.rs` | `tests/moc3_art_meshes.rs`, `docs/postmortem/2026-08-01-invalid-mask-drawable-index.md` |
+| Degenerate glue entries (both ends name the same drawable) are skipped instead of failing the whole load | `moc3/glues.rs`, `0006` | `glues::tests::degenerate_self_glue_entries_are_skipped`; corpus sweep loads 248/248 |
 | Full mip chain with alpha-weighted filtering, trilinear minification | `render/wgpu/{texture,pipeline}.rs`, `0004` | `texture::tests`, `MipmapFilterMode::Linear` in `pipeline.rs` |
 | Incremental mesh update equals a full rebuild | upstream 0.4.2 (`moc3/mesh_build.rs`, `runtime.rs`) | `tests/runtime.rs::incremental_glue_updates_match_fresh_instances_without_refreshing_every_mesh` (asset-gated) |
 | Two-pass rendering: mask pass before model pass, clipping and draw order preserved | `crates/mocari_host/src/render/`, Mocari clipping | `docs/ARCHITECTURE.md` rendering invariants |

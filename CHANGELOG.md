@@ -44,6 +44,14 @@ The project intends to use semantic versioning for tagged releases.
   animator's per-frame reset; pins can be released per parameter or all at
   once. A model-wide **Model / Wrap / Clamp** selector overrides the repeat
   flags the model authored.
+### Fixed
+
+- Models whose glue table contains a degenerate entry — both ends naming the
+  same drawable — now load. The vendored runtime rejected such an entry and
+  failed the whole model with "failed to build drawable meshes", so an
+  authoring leftover made an otherwise valid model unloadable in the Viewer;
+  vendored patch `0006` skips the entry the way the reference runtime does.
+  With it, all 248 models in a local AzurLane library load.
 
 ### Fixed
 

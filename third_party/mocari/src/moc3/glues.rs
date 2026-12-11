@@ -214,6 +214,14 @@ impl Moc3Glues {
 
             let mesh_a = usize::try_from(*self.art_mesh_indices_a.get(index)?).ok()?;
             let mesh_b = usize::try_from(*self.art_mesh_indices_b.get(index)?).ok()?;
+            // Some exporters leave a degenerate glue whose two ends name the
+            // same drawable. Gluing a drawable to itself has no effect and the
+            // reference runtime ignores the entry, so skip it: rejecting it made
+            // `ModelRuntime::new` return `None` and failed the whole model load
+            // (see UPSTREAM.md, patch 0006).
+            if mesh_a == mesh_b {
+                continue;
+            }
             if let Some(changed) = changed
                 && !*changed.get(mesh_a)?
                 && !*changed.get(mesh_b)?
@@ -356,4 +364,52 @@ fn vertex_position(vertex: Moc3DrawableVertex) -> Vector2 {
 
 fn vertex_with_position(vertex: Moc3DrawableVertex, position: Vector2) -> Moc3DrawableVertex {
     Moc3DrawableVertex::new([position.x(), position.y()], vertex.uv())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn triangle(positions: [[f32; 2]; 3]) -> Moc3DrawableMesh {
+        let vertices = positions
+            .iter()
+            .map(|position| Moc3DrawableVertex::new(*position, [0.0, 0.0]))
+            .collect();
+        Moc3DrawableMesh::from_parts_with_render_order(
+            0,
+            0,
+            1.0,
+            0.0,
+            0,
+            vertices,
+            vec![0, 1, 2],
+            Vec::new(),
+        )
+    }
+
+    /// A glue whose two ends name the same drawable is a degenerate authoring
+    /// leftover (`qibolin_2` in the AzurLane corpus has one). The entry has no
+    /// effect, so it must be skipped rather than fail the whole model load.
+    #[test]
+    fn degenerate_self_glue_entries_are_skipped() {
+        let glues = Moc3Glues::from_parts(
+            vec![-1],
+            vec![0],
+            vec![1],
+            vec![0],
+            vec![0],
+            vec![0],
+            vec![2],
+            vec![0.5, 0.5],
+            vec![0, 1],
+            vec![1.0],
+        )
+        .expect("self-glue metadata is well formed");
+        let bindings = Moc3KeyformBindings::from_single_binding(&[1.0], 0.25);
+        let mut meshes = vec![triangle([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])];
+        let before = meshes[0].vertices().to_vec();
+
+        assert_eq!(glues.apply(&mut meshes, &bindings, &[1.0]), Some(()));
+        assert_eq!(meshes[0].vertices(), before.as_slice());
+    }
 }
