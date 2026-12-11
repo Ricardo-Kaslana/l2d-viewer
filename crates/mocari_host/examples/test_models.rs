@@ -9,11 +9,16 @@
 //! ```text
 //! # bash
 //! export L2D_TEST_MODEL="$(cargo run -q -p mocari_host --example test_models -- --model)"
-//! cargo test --manifest-path third_party/mocari/Cargo.toml --lib -- --ignored
+//! cargo test --manifest-path third_party/mocari/Cargo.toml --lib -- --ignored --skip hiyori
 //!
 //! # PowerShell
 //! $env:L2D_TEST_MODEL = (cargo run -q -p mocari_host --example test_models -- --model)
+//! cargo test --manifest-path third_party/mocari/Cargo.toml --lib -- --ignored --skip hiyori
 //! ```
+//!
+//! `--skip hiyori` is needed unless the upstream Hiyori sample assets are
+//! placed under the git-ignored `third_party/mocari/assets/`; those two tests
+//! read the files directly and ignore `L2D_TEST_MODEL`.
 //!
 //! Flags: `--model` (single path), `--stress` (`;`-joined list for
 //! `L2D_STRESS_MODELS`), `--summary` (default). Exits 1 with the resolver's

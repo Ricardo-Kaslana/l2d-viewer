@@ -12,9 +12,10 @@
 //! model instead of one, which also exercises the incremental mesh, glue, and
 //! animator update path.
 //!
-//! Exit codes: `0` every model loaded, `1` at least one failed, `2` no GPU or no
-//! models configured. That makes the command usable as a corpus gate, for
-//! example after adding a new library folder.
+//! Exit codes: `0` every model loaded, `1` at least one failed, `2` no GPU, no
+//! models configured, or an unreadable/incomplete test-model config (the
+//! resolver's message is printed). That makes the command usable as a corpus
+//! gate, for example after adding a new library folder.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
@@ -28,18 +29,27 @@ use mocari_host::render::renderer::Live2dRenderer;
 const SLOW_MODEL_MS: u128 = 1500;
 
 fn main() {
+    let frames = frames_from_args();
+    // Resolve before silencing panics: a bad config is a usage error that must
+    // be printed, while a panic from an individual model is reported at the
+    // call site below.
+    let models = match mocari_host::test_support::try_sweep_model_paths() {
+        Ok(models) => models,
+        Err(error) => {
+            eprintln!("cannot resolve test models: {error}");
+            std::process::exit(2);
+        }
+    };
+    if models.is_empty() {
+        eprintln!("no models resolved: set \"directory\" in test-models.json");
+        std::process::exit(2);
+    }
+    println!("sweeping {} model(s), {frames} frame(s) each", models.len());
+
     // A failing model is one line in the report plus one entry in the summary.
     // The default hook would print a panic message and a backtrace per model
     // instead; the caught payload is reprinted below, so nothing is hidden.
     std::panic::set_hook(Box::new(|_| {}));
-
-    let frames = frames_from_args();
-    let models = mocari_host::test_support::sweep_model_paths();
-    if models.is_empty() {
-        eprintln!("no models configured: set \"directory\" in test-models.json");
-        std::process::exit(2);
-    }
-    println!("sweeping {} model(s), {frames} frame(s) each", models.len());
 
     let Some(mut handle) = new_handle() else {
         eprintln!("no GPU adapter available for the offscreen renderer");

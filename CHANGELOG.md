@@ -63,6 +63,9 @@ The project intends to use semantic versioning for tagged releases.
   now kept alive; previously it was disposed, so the panel came back showing
   "0 pinned" while the runtime still applied the overrides, with no way to
   release them individually.
+- `sweep_models` now reports why no models could be resolved and exits `2`
+  instead of dying silently with status 101 when the test-model config is
+  missing, unreadable, or points at a folder without models.
 - Models whose glue table contains a degenerate entry — both ends naming the
   same drawable — now load. The vendored runtime rejected such an entry and
   failed the whole model with "failed to build drawable meshes", so an

@@ -18,9 +18,10 @@
 //! contract, not patched), so `cargo run -p mocari_host --example test_models`
 //! prints the resolved paths for shells that need to export them.
 //!
-//! Whole-corpus checks use [`sweep_model_paths`]: the same config, but every
-//! model under `directory` instead of the narrowed test/stress selection. The
-//! `sweep_models` example drives it.
+//! Whole-corpus checks use [`try_sweep_model_paths`]: the same config, but
+//! every model under `directory` instead of the narrowed test/stress
+//! selection. The `sweep_models` example drives it and reports the resolver
+//! error as a usage failure instead of panicking.
 //!
 //! Resolution is pure enough to test without a model or a GPU: [`resolve_with`]
 //! takes the environment values and the directory to search as arguments.
@@ -102,6 +103,10 @@ pub enum TestModelError {
         "test-model config {path} lists no models: set \"directory\", \"model\", or \"stress\""
     )]
     EmptyConfig { path: PathBuf },
+    #[error(
+        "test-model config {path} points at {directory}, but no *.model3.json was found there"
+    )]
+    EmptyDirectory { path: PathBuf, directory: PathBuf },
     #[error("configured test model does not exist: {path}")]
     MissingModel { path: PathBuf },
 }
@@ -163,7 +168,21 @@ pub fn resolve_with(env: &EnvSources, search_root: &Path) -> Result<TestModels, 
                 .map(|path| anchor(base, path))
         })
         .ok_or_else(|| match &config_path {
-            Some(path) => TestModelError::EmptyConfig { path: path.clone() },
+            Some(path) => {
+                // Name the folder when the config did ask for one: a typo in
+                // `directory` should not read as "you forgot every key".
+                let directory = config
+                    .as_ref()
+                    .and_then(|config| config.directory.as_deref())
+                    .map(|directory| anchor(base, directory));
+                match directory {
+                    Some(directory) => TestModelError::EmptyDirectory {
+                        path: path.clone(),
+                        directory,
+                    },
+                    None => TestModelError::EmptyConfig { path: path.clone() },
+                }
+            }
             None => TestModelError::NotConfigured,
         })?;
 
@@ -231,15 +250,23 @@ pub fn stress_model_paths() -> Vec<PathBuf> {
 /// answers "does the whole library load", not "does the selected test model
 /// load". When the config lists no directory, the resolved stress list is the
 /// best available answer.
-pub fn sweep_model_paths() -> Vec<PathBuf> {
-    match discover_models(
+///
+/// Fallible on purpose: a sweep tool must report "nothing resolved" (and why)
+/// instead of aborting through a panic, which a caller that silences panics
+/// could turn into a silent failure.
+pub fn try_sweep_model_paths() -> Result<Vec<PathBuf>, TestModelError> {
+    sweep_with(
         &EnvSources::from_process(),
         Path::new(env!("CARGO_MANIFEST_DIR")),
-    ) {
-        Ok(models) if !models.is_empty() => models,
-        Ok(_) => stress_model_paths(),
-        Err(error) => panic!("{error}"),
+    )
+}
+
+fn sweep_with(env: &EnvSources, search_root: &Path) -> Result<Vec<PathBuf>, TestModelError> {
+    let discovered = discover_models(env, search_root)?;
+    if !discovered.is_empty() {
+        return Ok(discovered);
     }
+    Ok(resolve_with(env, search_root)?.stress)
 }
 
 /// Scans the config's `directory` only, so a corpus sweep covers the folder
@@ -645,6 +672,50 @@ mod tests {
                 .unwrap()
                 .is_empty(),
             "a config without `directory` cannot describe a corpus"
+        );
+    }
+
+    #[test]
+    fn sweep_with_falls_back_to_the_stress_selection_without_a_directory() {
+        let scratch = Scratch::new();
+        let model = scratch.write("models/one.model3.json", "{}");
+        scratch.write_config(&format!("{{\"model\": \"{}\"}}", json_path(&model)));
+
+        assert_eq!(
+            sweep_with(&EnvSources::default(), scratch.path()).unwrap(),
+            vec![model],
+            "without a directory the caller still gets a usable selection"
+        );
+    }
+
+    #[test]
+    fn sweep_with_surfaces_a_broken_config_instead_of_panicking() {
+        let scratch = Scratch::new();
+        scratch.write_config("{\"directoy\": \"models\"}");
+
+        assert!(
+            matches!(
+                sweep_with(&EnvSources::default(), scratch.path()),
+                Err(TestModelError::Config { .. })
+            ),
+            "the sweep example prints this error and exits 2"
+        );
+    }
+
+    #[test]
+    fn a_missing_directory_names_the_folder_instead_of_asking_for_keys() {
+        let scratch = Scratch::new();
+        scratch.write_config("{\"directory\": \"models\"}");
+
+        let error = resolve_with(&EnvSources::default(), scratch.path()).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            matches!(error, TestModelError::EmptyDirectory { .. }),
+            "a configured but empty directory is its own failure, got {error:?}"
+        );
+        assert!(
+            message.contains("models"),
+            "the error must name the folder the user configured: {message}"
         );
     }
 }

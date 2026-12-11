@@ -131,12 +131,19 @@ The vendored Mocari crate cannot be patched for this — it reads
 
 ```bash
 export L2D_TEST_MODEL="$(cargo run -q -p mocari_host --example test_models -- --model)"
-cargo test --manifest-path third_party/mocari/Cargo.toml --lib -- --ignored
+cargo test --manifest-path third_party/mocari/Cargo.toml --lib -- --ignored --skip hiyori
 ```
 
 ```powershell
 $env:L2D_TEST_MODEL = (cargo run -q -p mocari_host --example test_models -- --model)
+cargo test --manifest-path third_party/mocari/Cargo.toml --lib -- --ignored --skip hiyori
 ```
+
+`--skip hiyori` is required unless you also place the upstream Hiyori sample
+assets under the git-ignored `third_party/mocari/assets/`: two ignored tests
+(`hiyori_binding_parameter_map_matches_layout` and
+`parses_hiyori_parts_with_default_opacity`) read those files directly and are
+not satisfied by `L2D_TEST_MODEL`. Without the skip they fail, not skip.
 
 The model and its textures remain local. CI does not download them, so GPU and
 real-model coverage is manual. Never commit `test-models.json`, model files, or
@@ -159,7 +166,9 @@ summary, and the command exits non-zero, so it works as a corpus gate. Use
 release mode: a debug build spends most of the run decoding `.moc3` files.
 `directory` alone decides the list, so an explicit `model`/`stress` entry does
 not hide models from a sweep; a config without `directory` falls back to the
-stress list, and nothing configured exits `2`.
+stress list. When nothing resolves (no config, an unreadable config, or a
+`directory` that contains no models) the command prints the resolver's message
+and exits `2`.
 
 A failure here means the model does not load in the viewer either. Recent
 findings went into the vendored patches: 248 of 248 local AzurLane models load
