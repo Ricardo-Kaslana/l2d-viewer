@@ -12,6 +12,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 import 'render/frame_driver.dart';
 import 'render/motion_import.dart';
+import 'render/parameters.dart';
 import 'render/renderer.dart';
 import 'render/texture_export.dart';
 
@@ -90,6 +91,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  double dco_decode_box_autoadd_f_32(dynamic raw);
+
+  @protected
   (double, double) dco_decode_box_autoadd_record_f_32_f_32(dynamic raw);
 
   @protected
@@ -114,6 +121,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ImportedMotionGroup> dco_decode_list_imported_motion_group(dynamic raw);
 
   @protected
+  List<ParameterSnapshot> dco_decode_list_parameter_snapshot(dynamic raw);
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
@@ -129,7 +139,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MotionGroupsSnapshot dco_decode_motion_groups_snapshot(dynamic raw);
 
   @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_32(dynamic raw);
+
+  @protected
   (double, double)? dco_decode_opt_box_autoadd_record_f_32_f_32(dynamic raw);
+
+  @protected
+  ParameterSnapshot dco_decode_parameter_snapshot(dynamic raw);
 
   @protected
   (double, double) dco_decode_record_f_32_f_32(dynamic raw);
@@ -214,6 +233,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_box_autoadd_f_32(SseDeserializer deserializer);
+
+  @protected
   (double, double) sse_decode_box_autoadd_record_f_32_f_32(
     SseDeserializer deserializer,
   );
@@ -246,6 +271,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ParameterSnapshot> sse_decode_list_parameter_snapshot(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
@@ -263,9 +293,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer);
+
+  @protected
   (double, double)? sse_decode_opt_box_autoadd_record_f_32_f_32(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ParameterSnapshot sse_decode_parameter_snapshot(SseDeserializer deserializer);
 
   @protected
   (double, double) sse_decode_record_f_32_f_32(SseDeserializer deserializer);
@@ -366,6 +405,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_record_f_32_f_32(
     (double, double) self,
     SseSerializer serializer,
@@ -402,6 +447,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_parameter_snapshot(
+    List<ParameterSnapshot> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
@@ -426,8 +477,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_record_f_32_f_32(
     (double, double)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_parameter_snapshot(
+    ParameterSnapshot self,
     SseSerializer serializer,
   );
 

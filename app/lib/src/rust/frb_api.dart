@@ -8,6 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'render/frame_driver.dart';
 import 'render/motion_import.dart';
+import 'render/parameters.dart';
 import 'render/renderer.dart';
 import 'render/texture_export.dart';
 
@@ -38,6 +39,17 @@ abstract class RendererHandle implements RustOpaqueInterface {
   /// render surface, where there is no position to normalize.
   Future<void> clearLookAt();
 
+  /// Release one parameter's pin; the next frame evaluates it normally.
+  Future<void> clearParameterOverride({required int index});
+
+  /// Release every parameter pin (the panel's "reset all").
+  Future<void> clearParameterOverrides();
+
+  /// Release every manual parameter setting: pins, per-parameter repeat
+  /// overrides, and the model-wide repeat override (the panel's "reset
+  /// all").
+  Future<void> clearParameterSettings();
+
   /// Detach the current Android rendering surface.
   ///
   /// This method is only functional on Android. On other platforms it
@@ -49,6 +61,13 @@ abstract class RendererHandle implements RustOpaqueInterface {
   Future<(double, double, double, double)> getGestureState();
 
   Future<List<String>> getMotionGroups();
+
+  /// Snapshot of the loaded model's parameters for the Viewer's parameter
+  /// panel: native ranges, defaults, the value evaluated on the last frame,
+  /// any pending manual override, and the effective repeat flag.
+  ///
+  /// Empty when no model is loaded.
+  Future<List<ParameterSnapshot>> getParameters();
 
   /// Returns `Err(String)` (not `HostError`) deliberately: `HostError`
   /// crosses FRB as an opaque `RustOpaqueInterface` — Dart sees only
@@ -138,6 +157,28 @@ abstract class RendererHandle implements RustOpaqueInterface {
     required int surfaceW,
     required int surfaceH,
   });
+
+  /// Override the repeat flag for every parameter, or restore the model's
+  /// authored flags with `None`.
+  Future<void> setModelRepeatOverride({bool? repeat});
+
+  /// Pin a parameter to a normalized `0.0..=1.0` slider position.
+  ///
+  /// Mocari maps the position onto the model's declared range, so the panel
+  /// never needs to know whether a parameter is measured in degrees or unit
+  /// offsets. The pin survives the animator's per-frame reset to model
+  /// defaults (overrides are re-applied after the controllers and before
+  /// physics) until `clear_parameter_override`. A no-op when no model is
+  /// loaded or the index/position is invalid.
+  Future<void> setParameterOverride({
+    required int index,
+    required double normalized,
+  });
+
+  /// Override one parameter's repeat flag: `Some(true)` wraps out-of-range
+  /// values around its range, `Some(false)` clamps them, and `None` restores
+  /// the flag the model authored.
+  Future<void> setParameterRepeat({required int index, bool? repeat});
 
   /// Set the frame-loop FPS cap. `fps == 0` means unlimited (the worker
   /// skips the inter-frame sleep and ticks as fast as it can). Any other

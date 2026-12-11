@@ -13,6 +13,7 @@ import 'package:live2d_viewer/providers/model_provider.dart';
 import 'package:live2d_viewer/providers/motion_library_provider.dart';
 import 'package:live2d_viewer/providers/renderer_provider.dart';
 import 'package:live2d_viewer/src/rust/render/frame_driver.dart';
+import 'package:live2d_viewer/src/rust/render/parameters.dart';
 
 import 'support/empty_motion_library_repository.dart';
 
@@ -89,6 +90,24 @@ class _FakeRendererApi implements RendererApi {
 
   @override
   Future<void> clearLookAt() async {}
+
+  @override
+  Future<List<ParameterSnapshot>> getParameters() async => const [];
+
+  @override
+  Future<void> setParameterOverride(int index, double normalized) async {}
+
+  @override
+  Future<void> clearParameterOverride(int index) async {}
+
+  @override
+  Future<void> clearParameterSettings() async {}
+
+  @override
+  Future<void> setParameterRepeat(int index, bool? repeat) async {}
+
+  @override
+  Future<void> setModelRepeatOverride(bool? repeat) async {}
   @override
   Future<void> resize(int width, int height) async {}
   @override

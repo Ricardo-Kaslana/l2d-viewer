@@ -177,12 +177,14 @@ this tree as ours, new crate as theirs) with line endings normalized.
 | 0.4.1 | 2026-11-13 | `29a4792f…` | folded into the 0.4.2 rehearsal | superseded by 0.4.2 |
 | 0.4.2 | 2026-12-05 | `7146a333…` | 9 files, 44 conflict hunks; four local patches absorbed | adopted 2026-12-11 |
 
-0.4.2 also ships parameter repeat flags that the host does not expose yet;
-blend shapes are evaluated inside the mesh build, offscreen compositing is used
-by the renderer, the motion manager drives playback through `ModelAnimator`,
-and the host feeds `LookAt::set_target` with normalized pointer positions
-(`crates/mocari_host/src/render/look_at.rs`). Lip sync and motion events remain
-unexposed, and nothing here needs a vendor patch.
+Every 0.4.2 capability the Viewer needs is now in use: blend shapes are
+evaluated inside the mesh build, offscreen compositing is driven through
+`WgpuModelRenderer`, the motion manager and procedural controllers run through
+`ModelAnimator`, and the host feeds `LookAt::set_target` with normalized pointer
+positions (`crates/mocari_host/src/render/look_at.rs`). The parameter panel uses
+`parameter_infos`, the normalized override API, and the repeat flags
+(`set_parameter_repeat` / `set_model_repeat_override`). Lip sync and motion
+events remain unexposed, and nothing here needs a vendor patch.
 
 ## Upgrading
 

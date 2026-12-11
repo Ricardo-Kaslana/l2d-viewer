@@ -11,6 +11,7 @@ import '../data/settings_repo.dart';
 import '../src/rust/frb_api.dart';
 import '../src/rust/render/frame_driver.dart';
 import '../src/rust/render/motion_import.dart';
+import '../src/rust/render/parameters.dart';
 import '../src/rust/render/texture_export.dart';
 import '../util/log.dart';
 import 'motion_library_provider.dart';
@@ -58,6 +59,9 @@ class RendererState {
     this.frameCount = 0,
     this.isFrameLoopRunning = false,
     this.fps = 0,
+    this.parameters = const [],
+    this.parametersLoaded = false,
+    this.modelRepeatOverride,
   });
 
   final bool isInitialized;
@@ -80,6 +84,24 @@ class RendererState {
   /// Measured render frames per second (updated once per second).
   final int fps;
 
+  /// Snapshot of the loaded model's parameters for the parameter panel.
+  ///
+  /// Fetched on demand (`RendererNotifier.loadParameters`) rather than every
+  /// frame: the runtime re-evaluates parameters continuously, so a live
+  /// binding would flood the bridge and rebuild the Viewer at the display
+  /// refresh rate.
+  final List<ParameterSnapshot> parameters;
+
+  /// Whether [parameters] came from a real fetch for the current model.
+  final bool parametersLoaded;
+
+  /// Model-wide repeat override applied from the parameter panel.
+  ///
+  /// `null` means the model's authored flags; `true` wraps out-of-range
+  /// values, `false` clamps them. Mirrored here so a reopened panel shows the
+  /// active mode instead of guessing from per-parameter flags.
+  final bool? modelRepeatOverride;
+
   RendererState copyWith({
     bool? isInitialized,
     bool? isModelLoaded,
@@ -94,6 +116,10 @@ class RendererState {
     int? frameCount,
     bool? isFrameLoopRunning,
     int? fps,
+    List<ParameterSnapshot>? parameters,
+    bool? parametersLoaded,
+    bool? modelRepeatOverride,
+    bool clearModelRepeatOverride = false,
   }) {
     return RendererState(
       isInitialized: isInitialized ?? this.isInitialized,
@@ -107,6 +133,11 @@ class RendererState {
       frameCount: frameCount ?? this.frameCount,
       isFrameLoopRunning: isFrameLoopRunning ?? this.isFrameLoopRunning,
       fps: fps ?? this.fps,
+      parameters: parameters ?? this.parameters,
+      parametersLoaded: parametersLoaded ?? this.parametersLoaded,
+      modelRepeatOverride: clearModelRepeatOverride
+          ? null
+          : (modelRepeatOverride ?? this.modelRepeatOverride),
     );
   }
 }
@@ -150,6 +181,24 @@ abstract class RendererApi {
 
   /// Return the gaze to the surface centre (the pointer left the surface).
   Future<void> clearLookAt();
+
+  /// Snapshot of the loaded model's parameters (empty without a model).
+  Future<List<ParameterSnapshot>> getParameters();
+
+  /// Pin a parameter to a normalized `0.0..=1.0` slider position.
+  Future<void> setParameterOverride(int index, double normalized);
+
+  /// Release one parameter's pin.
+  Future<void> clearParameterOverride(int index);
+
+  /// Release every manual parameter setting (pins and repeat overrides).
+  Future<void> clearParameterSettings();
+
+  /// Override one parameter's repeat flag (`null` restores the model's).
+  Future<void> setParameterRepeat(int index, bool? repeat);
+
+  /// Override the repeat flag for the whole model (`null` restores defaults).
+  Future<void> setModelRepeatOverride(bool? repeat);
 
   Future<void> resize(int width, int height);
   Future<List<String>> getMotionGroups();
@@ -320,6 +369,42 @@ class FrbRendererApi implements RendererApi {
   Future<void> clearLookAt() async {
     final handle = await _getHandle();
     await handle.clearLookAt();
+  }
+
+  @override
+  Future<List<ParameterSnapshot>> getParameters() async {
+    final handle = await _getHandle();
+    return handle.getParameters();
+  }
+
+  @override
+  Future<void> setParameterOverride(int index, double normalized) async {
+    final handle = await _getHandle();
+    await handle.setParameterOverride(index: index, normalized: normalized);
+  }
+
+  @override
+  Future<void> clearParameterOverride(int index) async {
+    final handle = await _getHandle();
+    await handle.clearParameterOverride(index: index);
+  }
+
+  @override
+  Future<void> clearParameterSettings() async {
+    final handle = await _getHandle();
+    await handle.clearParameterSettings();
+  }
+
+  @override
+  Future<void> setParameterRepeat(int index, bool? repeat) async {
+    final handle = await _getHandle();
+    await handle.setParameterRepeat(index: index, repeat: repeat);
+  }
+
+  @override
+  Future<void> setModelRepeatOverride(bool? repeat) async {
+    final handle = await _getHandle();
+    await handle.setModelRepeatOverride(repeat: repeat);
   }
 
   @override
@@ -528,6 +613,20 @@ class RendererNotifier extends StateNotifier<RendererState> {
   bool _lookAtClearPending = false;
   bool _lookAtFlushing = false;
 
+  // Parameter-panel writes: a slider drag emits an update per pointer event,
+  // and each FRB call takes the renderer mutex. Keep the newest value per
+  // parameter and flush one batch at a time, so a drag costs one round-trip
+  // per bridge latency instead of one per event. Clears are tracked
+  // separately and applied after the writes of the same batch, so a
+  // "drag then clear" sequence ends up cleared.
+  final Map<int, double> _pendingParameterOverrides = {};
+  final Set<int> _pendingParameterClears = {};
+  bool _parameterFlushing = false;
+
+  /// Completion of the running flush loop, so a reset can wait for writes
+  /// that are already in flight before it clears the runtime.
+  Future<void>? _parameterFlush;
+
   // FPS measurement: count Updated events per 1-second window and
   // publish the result to state once per second (1 rebuild/s, not 60).
   int _fpsFrames = 0;
@@ -660,6 +759,11 @@ class RendererNotifier extends StateNotifier<RendererState> {
         importedMotionGroups: result.importedMotionGroups,
         status: RendererStatus.ready,
         clearError: true,
+        // A new model has its own parameters; the old snapshot and any
+        // manual pins died with the previous runtime.
+        parameters: const [],
+        parametersLoaded: false,
+        clearModelRepeatOverride: true,
       );
       await _restoreGesture(path);
     } catch (e) {
@@ -904,6 +1008,123 @@ class RendererNotifier extends StateNotifier<RendererState> {
     } finally {
       _lookAtFlushing = false;
     }
+  }
+
+  /// Fetch the parameter snapshot for the parameter panel.
+  ///
+  /// Called when the panel opens and after a reset; the panel keeps its own
+  /// local values while a slider is being dragged, so this is not a live
+  /// binding.
+  Future<void> loadParameters() async {
+    if (!state.isModelLoaded) {
+      state = state.copyWith(parameters: const [], parametersLoaded: false);
+      return;
+    }
+    try {
+      final fetched = await _api.getParameters();
+      // Always publish a new list instance: the parameter panel treats a
+      // changed snapshot identity as "my locally applied pins are stale, the
+      // runtime is authoritative again". Reusing the bridge's list object
+      // would leave the panel showing pins that a reset already released.
+      state = state.copyWith(
+        parameters: List<ParameterSnapshot>.of(fetched),
+        parametersLoaded: true,
+      );
+    } catch (e) {
+      state = state.copyWith(
+        status: RendererStatus.error,
+        errorMessage: _rendererErrorText(e),
+      );
+    }
+  }
+
+  /// Pin a parameter to a normalized slider position.
+  ///
+  /// Latest-wins per index: dragging replaces the pending value for that
+  /// parameter instead of queueing every pointer sample.
+  void setParameterOverride(int index, double normalized) {
+    _pendingParameterClears.remove(index);
+    _pendingParameterOverrides[index] = normalized.clamp(0.0, 1.0);
+    _scheduleParameterFlush();
+  }
+
+  /// Release one parameter's pin; the next frame evaluates it normally.
+  void clearParameterOverride(int index) {
+    _pendingParameterOverrides.remove(index);
+    _pendingParameterClears.add(index);
+    _scheduleParameterFlush();
+  }
+
+  void _scheduleParameterFlush() {
+    if (_parameterFlushing) return;
+    _parameterFlush = _flushParameterOverrides();
+  }
+
+  Future<void> _flushParameterOverrides() async {
+    _parameterFlushing = true;
+    try {
+      while (_pendingParameterOverrides.isNotEmpty ||
+          _pendingParameterClears.isNotEmpty) {
+        final writes = Map<int, double>.from(_pendingParameterOverrides);
+        final clears = Set<int>.from(_pendingParameterClears);
+        _pendingParameterOverrides.clear();
+        _pendingParameterClears.clear();
+        for (final entry in writes.entries) {
+          await _api.setParameterOverride(entry.key, entry.value);
+        }
+        for (final index in clears) {
+          await _api.clearParameterOverride(index);
+        }
+      }
+    } catch (e) {
+      // Same policy as gaze: a manual pin failing must not stop rendering,
+      // but it must stay observable.
+      debugLog('[renderer] parameter override update failed: $e');
+    } finally {
+      _parameterFlushing = false;
+    }
+  }
+
+  /// Override one parameter's repeat flag (`null` restores the model's).
+  Future<void> setParameterRepeat(int index, bool? repeat) async {
+    try {
+      await _api.setParameterRepeat(index, repeat);
+    } catch (e) {
+      debugLog('[renderer] setParameterRepeat failed: $e');
+    }
+  }
+
+  /// Override the repeat flag for every parameter (`null` restores defaults).
+  Future<void> setModelRepeatOverride(bool? repeat) async {
+    try {
+      await _api.setModelRepeatOverride(repeat);
+      state = state.copyWith(
+        modelRepeatOverride: repeat,
+        clearModelRepeatOverride: repeat == null,
+      );
+    } catch (e) {
+      debugLog('[renderer] setModelRepeatOverride failed: $e');
+    }
+  }
+
+  /// Release every manual parameter setting and refresh the panel snapshot.
+  ///
+  /// One bridge call clears pins, per-parameter repeat overrides, and the
+  /// model-wide repeat override; the refresh then shows the model's own
+  /// values again.
+  Future<void> resetParameterSettings() async {
+    _pendingParameterOverrides.clear();
+    _pendingParameterClears.clear();
+    // Drain any in-flight slider write first: one that lands after the reset
+    // would re-pin a parameter that the panel then shows as released.
+    await _parameterFlush;
+    try {
+      await _api.clearParameterSettings();
+      state = state.copyWith(clearModelRepeatOverride: true);
+    } catch (e) {
+      debugLog('[renderer] resetParameterSettings failed: $e');
+    }
+    await loadParameters();
   }
 
   /// Apply a pan delta from a keyboard shortcut.

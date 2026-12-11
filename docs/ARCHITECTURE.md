@@ -49,6 +49,32 @@ Both paths stay off the renderer mutex, so input never queues behind a frame.
 Gaze samples are coalesced latest-wins in `RendererNotifier` (hover fires at up
 to ~120Hz and only the newest sample matters); pan deltas accumulate instead.
 
+## Manual parameter overrides
+
+The parameter panel (`app/lib/features/viewer/parameter_panel.dart`) edits the
+model through Mocari's override hook, not by writing parameter values:
+
+- `RendererHandle::get_parameters` snapshots ids, ranges, defaults, the last
+  evaluated value, the pending override, and the effective repeat flag. It is
+  fetched on demand — the runtime re-evaluates parameters every frame, so a
+  live binding would flood the bridge and rebuild the Viewer at the display
+  refresh rate.
+- `set_parameter_override` takes a normalized `0.0..=1.0` slider position;
+  Mocari maps it onto the model's declared range and stores it as an override.
+- `ModelAnimator::update` resets parameters to model defaults, runs motions and
+  the procedural controllers, then applies overrides before physics. That order
+  is why a pinned parameter holds across frames while the rest of the model
+  keeps blinking, breathing, and following the pointer, and why physics still
+  sees the pinned value as input.
+- Repeat flags follow the precedence Mocari defines: a per-parameter override
+  beats the model-wide override, which beats the flag the model authored.
+  "Reset all" clears all three layers in one call.
+
+Slider writes are coalesced per parameter in `RendererNotifier`; releases are
+serialized after pending writes so the last drag cannot stick as a pin. Each
+fetch publishes a fresh snapshot list, which the panel reads as "the runtime is
+authoritative again, drop the pins applied locally".
+
 ## Windows path
 
 - Flutter's Windows runner registers a GPU surface texture through
@@ -113,9 +139,10 @@ the generated diff; do not hand-edit generated files.
 `RendererHandle` is wrapped in `Arc<Mutex<Live2dRenderer>>`. Gesture state has
 its own `GestureSlot` and the gaze target has its own `LookAtSlot`, so
 high-frequency pointer calls do not queue behind a frame render; both slots are
-`Arc<Mutex<_>>` clones of the renderer's own. The frame loop and one-shot
-render methods share the same renderer but differ in where they wait for GPU
-completion.
+`Arc<Mutex<_>>` clones of the renderer's own. Parameter reads and writes do take
+the renderer mutex — they are deliberate, low-rate panel actions. The frame loop
+and one-shot render methods share the same renderer but differ in where they
+wait for GPU completion.
 
 ## Settings and model sources
 

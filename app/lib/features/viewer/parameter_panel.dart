@@ -1,0 +1,362 @@
+import 'package:flutter/material.dart';
+
+import '../../src/rust/render/parameters.dart';
+import 'parameter_controls.dart';
+
+/// Manual parameter controls for the loaded model.
+///
+/// A pin set here survives the animator's per-frame reset to model defaults:
+/// Mocari applies parameter overrides after the motion/procedural controllers
+/// and before physics, so the pinned value wins for that frame while the rest
+/// of the model keeps breathing, blinking, and following the pointer.
+///
+/// [parameters] is a snapshot, not a live binding: the runtime re-evaluates
+/// parameters every frame, and streaming that to Flutter would rebuild the
+/// Viewer at the display refresh rate. The panel keeps its own view of the
+/// rows the user touched in this session; a fresh snapshot replaces it.
+class ParameterPanel extends StatefulWidget {
+  const ParameterPanel({
+    super.key,
+    required this.parameters,
+    this.modelRepeatOverride,
+    this.loading = false,
+    this.onOverrideChanged,
+    this.onOverrideCleared,
+    this.onRepeatChanged,
+    this.onModelRepeatChanged,
+    this.onResetAll,
+  });
+
+  /// Snapshot of the model's parameters, in model order.
+  final List<ParameterSnapshot> parameters;
+
+  /// Model-wide repeat override: `null` means the model's authored flags,
+  /// `true` wraps out-of-range values, `false` clamps them.
+  final bool? modelRepeatOverride;
+
+  /// Whether a snapshot is being fetched (first open, or after a reset).
+  final bool loading;
+
+  /// Pin a parameter at a normalized `0.0..=1.0` slider position.
+  final void Function(ParameterSnapshot parameter, double normalized)?
+  onOverrideChanged;
+
+  /// Release one parameter's pin.
+  final void Function(ParameterSnapshot parameter)? onOverrideCleared;
+
+  /// Override one parameter's repeat flag.
+  final void Function(ParameterSnapshot parameter, bool repeat)?
+  onRepeatChanged;
+
+  /// Override the repeat flag for every parameter (`null` restores the
+  /// model's authored flags).
+  final void Function(bool? repeat)? onModelRepeatChanged;
+
+  /// Release every manual parameter setting.
+  final VoidCallback? onResetAll;
+
+  @override
+  State<ParameterPanel> createState() => _ParameterPanelState();
+}
+
+class _ParameterPanelState extends State<ParameterPanel> {
+  final TextEditingController _filter = TextEditingController();
+
+  /// Slider positions moved in this session (`index -> 0.0..=1.0`).
+  final Map<int, double> _localValues = {};
+
+  /// Pins released in this session, so the row stops looking pinned even
+  /// though the snapshot still carries the old override.
+  final Set<int> _localClears = {};
+
+  /// Repeat flags toggled in this session (`index -> effective flag`).
+  final Map<int, bool> _localRepeats = {};
+
+  @override
+  void initState() {
+    super.initState();
+  }
+
+  @override
+  void didUpdateWidget(ParameterPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.parameters, widget.parameters)) {
+      // A fresh snapshot is authoritative: drop everything applied locally.
+      _localValues.clear();
+      _localClears.clear();
+      _localRepeats.clear();
+    }
+  }
+
+  @override
+  void dispose() {
+    _filter.dispose();
+    super.dispose();
+  }
+
+  /// Whether this row currently holds a manual pin.
+  bool _isPinned(ParameterSnapshot parameter) {
+    if (_localClears.contains(parameter.index)) return false;
+    return _localValues.containsKey(parameter.index) ||
+        parameterIsPinned(parameter);
+  }
+
+  /// Effective repeat flag: a per-parameter override wins over the model-wide
+  /// one, which wins over the flag the model authored.
+  bool _effectiveRepeat(ParameterSnapshot parameter) {
+    final local = _localRepeats[parameter.index];
+    if (local != null) return local;
+    return widget.modelRepeatOverride ?? parameter.repeat;
+  }
+
+  /// Slider position: the value the user dragged to, else the pending pin,
+  /// else what the runtime evaluated on the snapshot frame.
+  double _sliderValue(ParameterSnapshot parameter) {
+    final local = _localValues[parameter.index];
+    if (local != null) return local;
+    if (_localClears.contains(parameter.index)) {
+      return parameterNormalizedValue(parameter, parameter.value);
+    }
+    final override = parameter.overrideValue;
+    return parameterNormalizedValue(parameter, override ?? parameter.value);
+  }
+
+  /// Native value shown in the row readout, matching [_sliderValue].
+  double _displayValue(ParameterSnapshot parameter) {
+    final local = _localValues[parameter.index];
+    if (local != null) return parameterValueAt(parameter, local);
+    if (_localClears.contains(parameter.index)) return parameter.value;
+    return parameter.overrideValue ?? parameter.value;
+  }
+
+  void _handleSlider(ParameterSnapshot parameter, double normalized) {
+    setState(() {
+      _localValues[parameter.index] = normalized;
+      _localClears.remove(parameter.index);
+    });
+    widget.onOverrideChanged?.call(parameter, normalized);
+  }
+
+  void _handleClear(ParameterSnapshot parameter) {
+    setState(() {
+      _localValues.remove(parameter.index);
+      _localClears.add(parameter.index);
+    });
+    widget.onOverrideCleared?.call(parameter);
+  }
+
+  void _handleRepeat(ParameterSnapshot parameter) {
+    final next = !_effectiveRepeat(parameter);
+    setState(() => _localRepeats[parameter.index] = next);
+    widget.onRepeatChanged?.call(parameter, next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final query = _filter.text.trim().toLowerCase();
+    final visible = query.isEmpty
+        ? widget.parameters
+        : widget.parameters
+              .where((parameter) => parameter.id.toLowerCase().contains(query))
+              .toList(growable: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _header(theme),
+        const Divider(height: 1),
+        Expanded(
+          child: widget.loading && widget.parameters.isEmpty
+              ? const Center(child: CircularProgressIndicator())
+              : visible.isEmpty
+              ? _emptyState(theme, query)
+              : ListView.builder(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  itemCount: visible.length,
+                  itemBuilder: (context, index) => _row(theme, visible[index]),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _header(ThemeData theme) {
+    final pinned = widget.parameters.where(_isPinned).length;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('Parameters', style: theme.textTheme.titleMedium),
+              const SizedBox(width: 8),
+              // Flexible so a large model (100+ pinned parameters) or a wide
+              // text scale truncates the count instead of overflowing the
+              // row; the reset action keeps its intrinsic width.
+              Expanded(
+                child: Text(
+                  widget.parameters.isEmpty
+                      ? ''
+                      : '$pinned pinned / ${widget.parameters.length}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+              TextButton(
+                onPressed: widget.onResetAll,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('Reset all'),
+              ),
+            ],
+          ),
+          // Wrap, not Row: three chips plus the label overflow a narrow phone
+          // at large text scales.
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('Repeat', style: theme.textTheme.labelMedium),
+              _repeatChip('Model', null),
+              _repeatChip('Wrap', true),
+              _repeatChip('Clamp', false),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: TextField(
+              controller: _filter,
+              onChanged: (_) => setState(() {}),
+              textInputAction: TextInputAction.search,
+              decoration: const InputDecoration(
+                isDense: true,
+                hintText: 'Filter parameters',
+                prefixIcon: Icon(Icons.search, size: 18),
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _repeatChip(String label, bool? value) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: widget.modelRepeatOverride == value,
+      showCheckmark: false,
+      visualDensity: VisualDensity.compact,
+      onSelected: (_) => widget.onModelRepeatChanged?.call(value),
+    );
+  }
+
+  Widget _emptyState(ThemeData theme, String query) {
+    final message = widget.parameters.isEmpty
+        ? 'Load a model to inspect and pin its parameters.'
+        : 'No parameter matches "$query".';
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium,
+        ),
+      ),
+    );
+  }
+
+  Widget _row(ThemeData theme, ParameterSnapshot parameter) {
+    final adjustable = parameterIsAdjustable(parameter);
+    final pinned = _isPinned(parameter);
+    final repeat = _effectiveRepeat(parameter);
+    return Container(
+      color: pinned
+          ? theme.colorScheme.primary.withValues(alpha: 0.06)
+          : Colors.transparent,
+      padding: const EdgeInsets.fromLTRB(16, 6, 8, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  parameter.id,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                formatParameterValue(
+                  _displayValue(parameter),
+                  minimum: parameter.minimum,
+                  maximum: parameter.maximum,
+                ),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  fontWeight: pinned ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+              SizedBox(
+                width: 32,
+                height: 32,
+                child: IconButton(
+                  padding: EdgeInsets.zero,
+                  iconSize: 16,
+                  tooltip: pinned ? 'Release pin' : 'Not pinned',
+                  icon: Icon(
+                    pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                    color: pinned ? theme.colorScheme.primary : null,
+                  ),
+                  onPressed: pinned ? () => _handleClear(parameter) : null,
+                ),
+              ),
+              SizedBox(
+                width: 32,
+                height: 32,
+                child: IconButton(
+                  padding: EdgeInsets.zero,
+                  iconSize: 16,
+                  tooltip: repeat
+                      ? 'Out-of-range values wrap (tap to clamp)'
+                      : 'Out-of-range values clamp (tap to wrap)',
+                  icon: Icon(
+                    Icons.repeat,
+                    color: repeat
+                        ? theme.colorScheme.primary
+                        : theme.disabledColor,
+                  ),
+                  onPressed: () => _handleRepeat(parameter),
+                ),
+              ),
+            ],
+          ),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 2,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+            ),
+            child: Slider(
+              value: _sliderValue(parameter),
+              activeColor: pinned ? theme.colorScheme.primary : null,
+              onChanged: adjustable
+                  ? (value) => _handleSlider(parameter, value)
+                  : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

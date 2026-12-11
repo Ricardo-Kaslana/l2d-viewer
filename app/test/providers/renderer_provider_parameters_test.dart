@@ -1,0 +1,215 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:live2d_viewer/data/settings_repo.dart';
+import 'package:live2d_viewer/providers/motion_library_provider.dart';
+import 'package:live2d_viewer/providers/renderer_provider.dart';
+import 'package:live2d_viewer/src/rust/render/parameters.dart';
+
+import '../support/empty_motion_library_repository.dart';
+import '../support/parameter_fixtures.dart';
+import '../support/stub_renderer_api.dart';
+
+/// Stub that records parameter calls in order and yields once per call so
+/// samples can accumulate while a call is "in flight".
+class _RecordingParameterApi extends StubRendererApi {
+  List<ParameterSnapshot> snapshot = const [];
+  int getParametersCalls = 0;
+  int clearSettingsCalls = 0;
+  final List<String> operations = [];
+
+  @override
+  Future<List<ParameterSnapshot>> getParameters() async {
+    getParametersCalls++;
+    return snapshot;
+  }
+
+  @override
+  Future<void> setParameterOverride(int index, double normalized) async {
+    operations.add('set:$index:${normalized.toStringAsFixed(2)}');
+    await Future<void>.delayed(Duration.zero);
+  }
+
+  @override
+  Future<void> clearParameterOverride(int index) async {
+    operations.add('clear:$index');
+    await Future<void>.delayed(Duration.zero);
+  }
+
+  @override
+  Future<void> clearParameterSettings() async {
+    clearSettingsCalls++;
+    operations.add('clear-settings');
+  }
+
+  @override
+  Future<void> setParameterRepeat(int index, bool? repeat) async {
+    operations.add('repeat:$index:${repeat ?? 'inherit'}');
+  }
+
+  @override
+  Future<void> setModelRepeatOverride(bool? repeat) async {
+    operations.add('model-repeat:${repeat ?? 'model'}');
+  }
+}
+
+ProviderContainer _container(_RecordingParameterApi api) {
+  final container = ProviderContainer(
+    overrides: [
+      rendererApiProvider.overrideWithValue(api),
+      motionLibraryRepoProvider.overrideWith(
+        (_) => EmptyMotionLibraryRepository(),
+      ),
+      settingsRepoProvider.overrideWith((_) async => SettingsRepo.empty()),
+    ],
+  );
+  addTearDown(container.dispose);
+  return container;
+}
+
+/// Lets the coalescing flush loops drain.
+Future<void> _drain() async {
+  for (var i = 0; i < 10; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+void main() {
+  test('loadParameters only fills the snapshot for a loaded model', () async {
+    final api = _RecordingParameterApi()
+      ..snapshot = [
+        parameterSnapshot(),
+        parameterSnapshot(index: 1, id: 'ParamAngleY'),
+      ];
+    final container = _container(api);
+    final notifier = container.read(rendererProvider.notifier);
+
+    await notifier.loadParameters();
+    expect(
+      container.read(rendererProvider).parameters,
+      isEmpty,
+      reason: 'no model is loaded, so there is nothing to inspect',
+    );
+    expect(api.getParametersCalls, 0);
+
+    await notifier.loadModel('/models/test.model3.json');
+    await notifier.loadParameters();
+    final loaded = container.read(rendererProvider);
+    expect(loaded.parameters, hasLength(2));
+    expect(loaded.parametersLoaded, isTrue);
+
+    // A new model brings its own parameters; the old snapshot (and the pins
+    // that went with it) must not leak.
+    await notifier.loadModel('/models/other.model3.json');
+    final reloaded = container.read(rendererProvider);
+    expect(reloaded.parameters, isEmpty);
+    expect(reloaded.parametersLoaded, isFalse);
+  });
+
+  test('rapid slider samples coalesce per parameter, newest wins', () async {
+    final api = _RecordingParameterApi();
+    final container = _container(api);
+    final notifier = container.read(rendererProvider.notifier);
+    await notifier.loadModel('/models/test.model3.json');
+
+    for (var i = 0; i <= 10; i++) {
+      notifier.setParameterOverride(3, i / 10);
+    }
+    await _drain();
+
+    final sets = api.operations.where((op) => op.startsWith('set:3:')).toList();
+    expect(
+      sets.length,
+      lessThan(11),
+      reason: 'in-flight coalescing must batch rapid slider samples',
+    );
+    expect(sets.last, 'set:3:1.00');
+  });
+
+  test(
+    'a release ordered after an in-flight write still clears the pin',
+    () async {
+      final api = _RecordingParameterApi();
+      final container = _container(api);
+      final notifier = container.read(rendererProvider.notifier);
+      await notifier.loadModel('/models/test.model3.json');
+
+      notifier.setParameterOverride(3, 0.4);
+      notifier.clearParameterOverride(3);
+      await _drain();
+
+      expect(
+        api.operations,
+        ['set:3:0.40', 'clear:3'],
+        reason:
+            'the release must be serialized after the pending write, '
+            'otherwise the last drag value sticks as a pin',
+      );
+    },
+  );
+
+  test(
+    'the model-wide repeat override is mirrored in state and reset',
+    () async {
+      final api = _RecordingParameterApi()
+        ..snapshot = [parameterSnapshot(value: 2, overrideValue: 0.3)];
+      final container = _container(api);
+      final notifier = container.read(rendererProvider.notifier);
+      await notifier.loadModel('/models/test.model3.json');
+      await notifier.loadParameters();
+
+      await notifier.setModelRepeatOverride(true);
+      expect(container.read(rendererProvider).modelRepeatOverride, isTrue);
+      await notifier.setModelRepeatOverride(false);
+      expect(container.read(rendererProvider).modelRepeatOverride, isFalse);
+
+      await notifier.resetParameterSettings();
+      expect(api.clearSettingsCalls, 1);
+      expect(
+        container.read(rendererProvider).modelRepeatOverride,
+        isNull,
+        reason: 'reset all restores the model\'s authored repeat flags',
+      );
+      expect(
+        container.read(rendererProvider).parametersLoaded,
+        isTrue,
+        reason:
+            'reset all refreshes the snapshot so the panel stops showing pins',
+      );
+    },
+  );
+
+  test('reset drains an in-flight slider write before clearing', () async {
+    final api = _RecordingParameterApi();
+    final container = _container(api);
+    final notifier = container.read(rendererProvider.notifier);
+    await notifier.loadModel('/models/test.model3.json');
+
+    // The write is already on its way when the user hits reset. Clearing the
+    // runtime first would let the late write re-pin the parameter invisibly.
+    notifier.setParameterOverride(2, 0.75);
+    await notifier.resetParameterSettings();
+
+    expect(api.operations.indexOf('clear-settings'), greaterThan(-1));
+    expect(
+      api.operations.indexOf('set:2:0.75'),
+      lessThan(api.operations.indexOf('clear-settings')),
+      reason: 'the in-flight write must land before the reset',
+    );
+    expect(
+      api.operations.where((op) => op == 'set:2:0.75').length,
+      1,
+      reason: 'dropping the queued sample keeps the reset authoritative',
+    );
+  });
+
+  test('per-parameter repeat overrides reach the bridge in order', () async {
+    final api = _RecordingParameterApi();
+    final container = _container(api);
+    final notifier = container.read(rendererProvider.notifier);
+
+    await notifier.setParameterRepeat(4, true);
+    await notifier.setParameterRepeat(4, null);
+
+    expect(api.operations, ['repeat:4:true', 'repeat:4:inherit']);
+  });
+}

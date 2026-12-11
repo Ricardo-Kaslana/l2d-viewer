@@ -13,6 +13,7 @@ import 'frb_generated.io.dart'
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'render/frame_driver.dart';
 import 'render/motion_import.dart';
+import 'render/parameters.dart';
 import 'render/renderer.dart';
 import 'render/texture_export.dart';
 
@@ -67,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.9.0';
 
   @override
-  int get rustContentHash => -1537673106;
+  int get rustContentHash => -1710827488;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -89,6 +90,19 @@ abstract class RustLibApi extends BaseApi {
     required RendererHandle that,
   });
 
+  Future<void> crateFrbApiRendererHandleClearParameterOverride({
+    required RendererHandle that,
+    required int index,
+  });
+
+  Future<void> crateFrbApiRendererHandleClearParameterOverrides({
+    required RendererHandle that,
+  });
+
+  Future<void> crateFrbApiRendererHandleClearParameterSettings({
+    required RendererHandle that,
+  });
+
   Future<void> crateFrbApiRendererHandleDetachSurface({
     required RendererHandle that,
   });
@@ -97,6 +111,10 @@ abstract class RustLibApi extends BaseApi {
   crateFrbApiRendererHandleGetGestureState({required RendererHandle that});
 
   Future<List<String>> crateFrbApiRendererHandleGetMotionGroups({
+    required RendererHandle that,
+  });
+
+  Future<List<ParameterSnapshot>> crateFrbApiRendererHandleGetParameters({
     required RendererHandle that,
   });
 
@@ -172,6 +190,23 @@ abstract class RustLibApi extends BaseApi {
     required double y,
     required int surfaceW,
     required int surfaceH,
+  });
+
+  Future<void> crateFrbApiRendererHandleSetModelRepeatOverride({
+    required RendererHandle that,
+    bool? repeat,
+  });
+
+  Future<void> crateFrbApiRendererHandleSetParameterOverride({
+    required RendererHandle that,
+    required int index,
+    required double normalized,
+  });
+
+  Future<void> crateFrbApiRendererHandleSetParameterRepeat({
+    required RendererHandle that,
+    required int index,
+    bool? repeat,
   });
 
   Future<void> crateFrbApiRendererHandleSetTargetFps({
@@ -323,6 +358,120 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateFrbApiRendererHandleClearParameterOverride({
+    required RendererHandle that,
+    required int index,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRendererHandle(
+            that,
+            serializer,
+          );
+          sse_encode_u_32(index, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostError,
+        ),
+        constMeta: kCrateFrbApiRendererHandleClearParameterOverrideConstMeta,
+        argValues: [that, index],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiRendererHandleClearParameterOverrideConstMeta =>
+      const TaskConstMeta(
+        debugName: "RendererHandle_clear_parameter_override",
+        argNames: ["that", "index"],
+      );
+
+  @override
+  Future<void> crateFrbApiRendererHandleClearParameterOverrides({
+    required RendererHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRendererHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostError,
+        ),
+        constMeta: kCrateFrbApiRendererHandleClearParameterOverridesConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateFrbApiRendererHandleClearParameterOverridesConstMeta =>
+      const TaskConstMeta(
+        debugName: "RendererHandle_clear_parameter_overrides",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<void> crateFrbApiRendererHandleClearParameterSettings({
+    required RendererHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRendererHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostError,
+        ),
+        constMeta: kCrateFrbApiRendererHandleClearParameterSettingsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiRendererHandleClearParameterSettingsConstMeta =>
+      const TaskConstMeta(
+        debugName: "RendererHandle_clear_parameter_settings",
+        argNames: ["that"],
+      );
+
+  @override
   Future<void> crateFrbApiRendererHandleDetachSurface({
     required RendererHandle that,
   }) {
@@ -337,7 +486,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 6,
             port: port_,
           );
         },
@@ -373,7 +522,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 7,
             port: port_,
           );
         },
@@ -410,7 +559,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 8,
             port: port_,
           );
         },
@@ -433,6 +582,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<ParameterSnapshot>> crateFrbApiRendererHandleGetParameters({
+    required RendererHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRendererHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 9,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_parameter_snapshot,
+          decodeErrorData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostError,
+        ),
+        constMeta: kCrateFrbApiRendererHandleGetParametersConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiRendererHandleGetParametersConstMeta =>
+      const TaskConstMeta(
+        debugName: "RendererHandle_get_parameters",
+        argNames: ["that"],
+      );
+
+  @override
   Future<ModelInfo> crateFrbApiRendererHandleLoadModel({
     required RendererHandle that,
     required String path,
@@ -451,7 +637,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 10,
             port: port_,
           );
         },
@@ -487,7 +673,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 11,
             port: port_,
           );
         },
@@ -518,7 +704,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 12,
             port: port_,
           );
         },
@@ -564,7 +750,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 13,
             port: port_,
           );
         },
@@ -599,7 +785,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 14,
             port: port_,
           );
         },
@@ -636,7 +822,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 15,
             port: port_,
           );
         },
@@ -673,7 +859,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 16,
             port: port_,
           );
         },
@@ -712,7 +898,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 17,
             port: port_,
           );
         },
@@ -748,7 +934,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 18,
             port: port_,
           );
         },
@@ -789,7 +975,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 19,
             port: port_,
           );
         },
@@ -834,7 +1020,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 20,
             port: port_,
           );
         },
@@ -873,7 +1059,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 21,
             port: port_,
           );
         },
@@ -918,7 +1104,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 22,
             port: port_,
           );
         },
@@ -963,7 +1149,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 23,
             port: port_,
           );
         },
@@ -986,6 +1172,127 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateFrbApiRendererHandleSetModelRepeatOverride({
+    required RendererHandle that,
+    bool? repeat,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRendererHandle(
+            that,
+            serializer,
+          );
+          sse_encode_opt_box_autoadd_bool(repeat, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 24,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostError,
+        ),
+        constMeta: kCrateFrbApiRendererHandleSetModelRepeatOverrideConstMeta,
+        argValues: [that, repeat],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiRendererHandleSetModelRepeatOverrideConstMeta =>
+      const TaskConstMeta(
+        debugName: "RendererHandle_set_model_repeat_override",
+        argNames: ["that", "repeat"],
+      );
+
+  @override
+  Future<void> crateFrbApiRendererHandleSetParameterOverride({
+    required RendererHandle that,
+    required int index,
+    required double normalized,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRendererHandle(
+            that,
+            serializer,
+          );
+          sse_encode_u_32(index, serializer);
+          sse_encode_f_32(normalized, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 25,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostError,
+        ),
+        constMeta: kCrateFrbApiRendererHandleSetParameterOverrideConstMeta,
+        argValues: [that, index, normalized],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiRendererHandleSetParameterOverrideConstMeta =>
+      const TaskConstMeta(
+        debugName: "RendererHandle_set_parameter_override",
+        argNames: ["that", "index", "normalized"],
+      );
+
+  @override
+  Future<void> crateFrbApiRendererHandleSetParameterRepeat({
+    required RendererHandle that,
+    required int index,
+    bool? repeat,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRendererHandle(
+            that,
+            serializer,
+          );
+          sse_encode_u_32(index, serializer);
+          sse_encode_opt_box_autoadd_bool(repeat, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 26,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHostError,
+        ),
+        constMeta: kCrateFrbApiRendererHandleSetParameterRepeatConstMeta,
+        argValues: [that, index, repeat],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiRendererHandleSetParameterRepeatConstMeta =>
+      const TaskConstMeta(
+        debugName: "RendererHandle_set_parameter_repeat",
+        argNames: ["that", "index", "repeat"],
+      );
+
+  @override
   Future<void> crateFrbApiRendererHandleSetTargetFps({
     required RendererHandle that,
     required int fps,
@@ -1002,7 +1309,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1042,7 +1349,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1082,7 +1389,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 22,
+              funcId: 29,
               port: port_,
             );
           },
@@ -1120,7 +1427,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1154,7 +1461,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1190,7 +1497,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1229,7 +1536,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1261,7 +1568,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1393,6 +1700,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as bool;
+  }
+
+  @protected
+  double dco_decode_box_autoadd_f_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
+  }
+
+  @protected
   (double, double) dco_decode_box_autoadd_record_f_32_f_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as (double, double);
@@ -1467,6 +1786,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ParameterSnapshot> dco_decode_list_parameter_snapshot(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_parameter_snapshot).toList();
+  }
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as List<int>;
@@ -1521,9 +1846,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_bool(raw);
+  }
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_f_32(raw);
+  }
+
+  @protected
   (double, double)? dco_decode_opt_box_autoadd_record_f_32_f_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_record_f_32_f_32(raw);
+  }
+
+  @protected
+  ParameterSnapshot dco_decode_parameter_snapshot(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return ParameterSnapshot(
+      index: dco_decode_u_32(arr[0]),
+      id: dco_decode_String(arr[1]),
+      minimum: dco_decode_f_32(arr[2]),
+      maximum: dco_decode_f_32(arr[3]),
+      defaultValue: dco_decode_f_32(arr[4]),
+      value: dco_decode_f_32(arr[5]),
+      overrideValue: dco_decode_opt_box_autoadd_f_32(arr[6]),
+      repeat: dco_decode_bool(arr[7]),
+    );
   }
 
   @protected
@@ -1709,6 +2064,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_bool(deserializer));
+  }
+
+  @protected
+  double sse_decode_box_autoadd_f_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_f_32(deserializer));
+  }
+
+  @protected
   (double, double) sse_decode_box_autoadd_record_f_32_f_32(
     SseDeserializer deserializer,
   ) {
@@ -1798,6 +2165,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ParameterSnapshot> sse_decode_list_parameter_snapshot(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ParameterSnapshot>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_parameter_snapshot(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -1859,6 +2240,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_bool(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_f_32(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   (double, double)? sse_decode_opt_box_autoadd_record_f_32_f_32(
     SseDeserializer deserializer,
   ) {
@@ -1869,6 +2272,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     } else {
       return null;
     }
+  }
+
+  @protected
+  ParameterSnapshot sse_decode_parameter_snapshot(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_index = sse_decode_u_32(deserializer);
+    var var_id = sse_decode_String(deserializer);
+    var var_minimum = sse_decode_f_32(deserializer);
+    var var_maximum = sse_decode_f_32(deserializer);
+    var var_defaultValue = sse_decode_f_32(deserializer);
+    var var_value = sse_decode_f_32(deserializer);
+    var var_overrideValue = sse_decode_opt_box_autoadd_f_32(deserializer);
+    var var_repeat = sse_decode_bool(deserializer);
+    return ParameterSnapshot(
+      index: var_index,
+      id: var_id,
+      minimum: var_minimum,
+      maximum: var_maximum,
+      defaultValue: var_defaultValue,
+      value: var_value,
+      overrideValue: var_overrideValue,
+      repeat: var_repeat,
+    );
   }
 
   @protected
@@ -2071,6 +2499,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_f_32(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_record_f_32_f_32(
     (double, double) self,
     SseSerializer serializer,
@@ -2151,6 +2591,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_parameter_snapshot(
+    List<ParameterSnapshot> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_parameter_snapshot(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_loose(
     List<int> self,
     SseSerializer serializer,
@@ -2206,6 +2658,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_bool(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_f_32(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_record_f_32_f_32(
     (double, double)? self,
     SseSerializer serializer,
@@ -2216,6 +2688,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (self != null) {
       sse_encode_box_autoadd_record_f_32_f_32(self, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_parameter_snapshot(
+    ParameterSnapshot self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.index, serializer);
+    sse_encode_String(self.id, serializer);
+    sse_encode_f_32(self.minimum, serializer);
+    sse_encode_f_32(self.maximum, serializer);
+    sse_encode_f_32(self.defaultValue, serializer);
+    sse_encode_f_32(self.value, serializer);
+    sse_encode_opt_box_autoadd_f_32(self.overrideValue, serializer);
+    sse_encode_bool(self.repeat, serializer);
   }
 
   @protected
@@ -2368,6 +2856,23 @@ class RendererHandleImpl extends RustOpaque implements RendererHandle {
   Future<void> clearLookAt() =>
       RustLib.instance.api.crateFrbApiRendererHandleClearLookAt(that: this);
 
+  /// Release one parameter's pin; the next frame evaluates it normally.
+  Future<void> clearParameterOverride({required int index}) =>
+      RustLib.instance.api.crateFrbApiRendererHandleClearParameterOverride(
+        that: this,
+        index: index,
+      );
+
+  /// Release every parameter pin (the panel's "reset all").
+  Future<void> clearParameterOverrides() => RustLib.instance.api
+      .crateFrbApiRendererHandleClearParameterOverrides(that: this);
+
+  /// Release every manual parameter setting: pins, per-parameter repeat
+  /// overrides, and the model-wide repeat override (the panel's "reset
+  /// all").
+  Future<void> clearParameterSettings() => RustLib.instance.api
+      .crateFrbApiRendererHandleClearParameterSettings(that: this);
+
   /// Detach the current Android rendering surface.
   ///
   /// This method is only functional on Android. On other platforms it
@@ -2382,6 +2887,14 @@ class RendererHandleImpl extends RustOpaque implements RendererHandle {
 
   Future<List<String>> getMotionGroups() =>
       RustLib.instance.api.crateFrbApiRendererHandleGetMotionGroups(that: this);
+
+  /// Snapshot of the loaded model's parameters for the Viewer's parameter
+  /// panel: native ranges, defaults, the value evaluated on the last frame,
+  /// any pending manual override, and the effective repeat flag.
+  ///
+  /// Empty when no model is loaded.
+  Future<List<ParameterSnapshot>> getParameters() =>
+      RustLib.instance.api.crateFrbApiRendererHandleGetParameters(that: this);
 
   /// Returns `Err(String)` (not `HostError`) deliberately: `HostError`
   /// crosses FRB as an opaque `RustOpaqueInterface` — Dart sees only
@@ -2503,6 +3016,41 @@ class RendererHandleImpl extends RustOpaque implements RendererHandle {
     surfaceW: surfaceW,
     surfaceH: surfaceH,
   );
+
+  /// Override the repeat flag for every parameter, or restore the model's
+  /// authored flags with `None`.
+  Future<void> setModelRepeatOverride({bool? repeat}) =>
+      RustLib.instance.api.crateFrbApiRendererHandleSetModelRepeatOverride(
+        that: this,
+        repeat: repeat,
+      );
+
+  /// Pin a parameter to a normalized `0.0..=1.0` slider position.
+  ///
+  /// Mocari maps the position onto the model's declared range, so the panel
+  /// never needs to know whether a parameter is measured in degrees or unit
+  /// offsets. The pin survives the animator's per-frame reset to model
+  /// defaults (overrides are re-applied after the controllers and before
+  /// physics) until `clear_parameter_override`. A no-op when no model is
+  /// loaded or the index/position is invalid.
+  Future<void> setParameterOverride({
+    required int index,
+    required double normalized,
+  }) => RustLib.instance.api.crateFrbApiRendererHandleSetParameterOverride(
+    that: this,
+    index: index,
+    normalized: normalized,
+  );
+
+  /// Override one parameter's repeat flag: `Some(true)` wraps out-of-range
+  /// values around its range, `Some(false)` clamps them, and `None` restores
+  /// the flag the model authored.
+  Future<void> setParameterRepeat({required int index, bool? repeat}) =>
+      RustLib.instance.api.crateFrbApiRendererHandleSetParameterRepeat(
+        that: this,
+        index: index,
+        repeat: repeat,
+      );
 
   /// Set the frame-loop FPS cap. `fps == 0` means unlimited (the worker
   /// skips the inter-frame sleep and ticks as fast as it can). Any other

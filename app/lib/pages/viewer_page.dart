@@ -11,6 +11,7 @@ import '../bridge/texture_android_channel.dart';
 import '../data/settings_repo.dart';
 import '../features/viewer/motion_import_flow.dart';
 import '../features/viewer/motion_panel.dart';
+import '../features/viewer/parameter_panel.dart';
 import '../providers/model_provider.dart';
 import '../providers/renderer_provider.dart';
 import '../util/log.dart';
@@ -873,7 +874,12 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
 
   /// Motion picker as a Material bottom sheet (Android-native pattern).
   void _showMotionSheet() {
-    _showMotionBottomSheet(context, ref.read(rendererProvider), ref);
+    _showControlSheet(context, ref);
+  }
+
+  /// Parameter panel sheet, opened directly on the Parameters tab.
+  void _showParameterSheet() {
+    _showControlSheet(context, ref, initialTab: 1);
   }
 
   /// Bare render surface for fullscreen no-UI mode.
@@ -1209,6 +1215,12 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: hasModel ? _showParameterSheet : null,
+                icon: const Icon(Icons.tune),
+                label: const Text('Parameters'),
               ),
               if (onHideUi != null) ...[
                 const SizedBox(height: 12),
@@ -1577,61 +1589,145 @@ class _LandscapeImmersiveViewerState
   }
 
   void _showMotionSheet() {
-    _showMotionBottomSheet(context, ref.read(rendererProvider), ref);
+    _showControlSheet(context, ref);
   }
 }
 
-/// Motion picker bottom sheet shared by the portrait viewer and the
-/// landscape immersive viewer (identical content, different hosts).
-void _showMotionBottomSheet(
+/// Control sheet shared by the portrait viewer, the landscape immersive
+/// viewer, and the desktop overlay panel: a motion picker and the manual
+/// parameter panel behind one entry point.
+///
+/// The sheet rebuilds from [rendererProvider] instead of taking a state
+/// snapshot, so the parameter list appears once the fetch kicked off below
+/// completes, and model-wide repeat selections update in place.
+void _showControlSheet(
   BuildContext context,
-  RendererState renderer,
-  WidgetRef ref,
-) {
+  WidgetRef ref, {
+  int initialTab = 0,
+}) {
+  // The parameter snapshot is a deliberate, occasional read (the runtime
+  // re-evaluates parameters every frame; binding to that would flood the
+  // bridge), so refresh it whenever the sheet opens.
+  unawaited(ref.read(rendererProvider.notifier).loadParameters());
   showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheetContext) {
-      return SafeArea(
-        top: false,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+      return DefaultTabController(
+        length: 2,
+        initialIndex: initialTab,
+        child: Padding(
+          // Keep the sheet above the soft keyboard while the filter field is
+          // focused on Android.
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
           ),
-          child: MotionPanel(
-            groups: renderer.motionGroups,
-            importedGroups: renderer.importedMotionGroups.toSet(),
-            scrollable: true,
-            maxHeight: MediaQuery.sizeOf(context).height * 0.5,
-            onTap: (group) {
-              ref.read(rendererProvider.notifier).triggerMotion(group);
-              Navigator.of(sheetContext).pop();
-            },
-            onImport: () {
-              Navigator.of(sheetContext).pop();
-              unawaited(runMotionImportFlow(context: context, ref: ref));
-            },
-            onRename: (name) {
-              Navigator.of(sheetContext).pop();
-              unawaited(
-                renameImportedMotionGroup(
-                  context: context,
-                  ref: ref,
-                  currentName: name,
-                ),
-              );
-            },
-            onDelete: (name) {
-              Navigator.of(sheetContext).pop();
-              unawaited(
-                deleteImportedMotionGroup(
-                  context: context,
-                  ref: ref,
-                  currentName: name,
-                ),
-              );
-            },
+          child: SizedBox(
+            height: MediaQuery.sizeOf(context).height * 0.7,
+            child: SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  const TabBar(
+                    tabs: [
+                      Tab(text: 'Motions'),
+                      Tab(text: 'Parameters'),
+                    ],
+                  ),
+                  Expanded(
+                    child: Consumer(
+                      builder: (tabContext, tabRef, _) {
+                        final current = tabRef.watch(rendererProvider);
+                        return TabBarView(
+                          children: [
+                            MotionPanel(
+                              groups: current.motionGroups,
+                              importedGroups: current.importedMotionGroups
+                                  .toSet(),
+                              scrollable: true,
+                              expand: true,
+                              maxHeight:
+                                  MediaQuery.sizeOf(context).height * 0.5,
+                              onTap: (group) {
+                                tabRef
+                                    .read(rendererProvider.notifier)
+                                    .triggerMotion(group);
+                                Navigator.of(sheetContext).pop();
+                              },
+                              onImport: () {
+                                Navigator.of(sheetContext).pop();
+                                unawaited(
+                                  runMotionImportFlow(
+                                    context: context,
+                                    ref: tabRef,
+                                  ),
+                                );
+                              },
+                              onRename: (name) {
+                                Navigator.of(sheetContext).pop();
+                                unawaited(
+                                  renameImportedMotionGroup(
+                                    context: context,
+                                    ref: tabRef,
+                                    currentName: name,
+                                  ),
+                                );
+                              },
+                              onDelete: (name) {
+                                Navigator.of(sheetContext).pop();
+                                unawaited(
+                                  deleteImportedMotionGroup(
+                                    context: context,
+                                    ref: tabRef,
+                                    currentName: name,
+                                  ),
+                                );
+                              },
+                            ),
+                            ParameterPanel(
+                              parameters: current.parameters,
+                              loading:
+                                  current.isModelLoaded &&
+                                  !current.parametersLoaded,
+                              modelRepeatOverride: current.modelRepeatOverride,
+                              onOverrideChanged: (parameter, normalized) =>
+                                  tabRef
+                                      .read(rendererProvider.notifier)
+                                      .setParameterOverride(
+                                        parameter.index,
+                                        normalized,
+                                      ),
+                              onOverrideCleared: (parameter) => tabRef
+                                  .read(rendererProvider.notifier)
+                                  .clearParameterOverride(parameter.index),
+                              onRepeatChanged: (parameter, repeat) => unawaited(
+                                tabRef
+                                    .read(rendererProvider.notifier)
+                                    .setParameterRepeat(
+                                      parameter.index,
+                                      repeat,
+                                    ),
+                              ),
+                              onModelRepeatChanged: (repeat) => unawaited(
+                                tabRef
+                                    .read(rendererProvider.notifier)
+                                    .setModelRepeatOverride(repeat),
+                              ),
+                              onResetAll: () => unawaited(
+                                tabRef
+                                    .read(rendererProvider.notifier)
+                                    .resetParameterSettings(),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       );

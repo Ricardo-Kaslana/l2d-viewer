@@ -12,6 +12,7 @@ import 'package:live2d_viewer/providers/model_provider.dart';
 import 'package:live2d_viewer/providers/motion_library_provider.dart';
 import 'package:live2d_viewer/providers/renderer_provider.dart';
 import 'package:live2d_viewer/src/rust/render/frame_driver.dart';
+import 'package:live2d_viewer/src/rust/render/parameters.dart';
 import 'package:live2d_viewer/src/rust/render/texture_export.dart';
 import 'package:live2d_viewer/widgets/error_banner.dart';
 
@@ -128,6 +129,44 @@ class _FakeRendererApi implements RendererApi {
   @override
   Future<void> clearLookAt() async {
     clearLookAtCalls++;
+  }
+
+  /// Parameter snapshot handed to the parameter panel.
+  List<ParameterSnapshot> parameters = const [];
+
+  /// Slider positions forwarded by the parameter panel, in order.
+  final List<(int, double)> parameterOverrides = [];
+  final List<int> clearedParameterOverrides = [];
+  int clearParameterSettingsCalls = 0;
+  final List<(int, bool?)> parameterRepeats = [];
+  final List<bool?> modelRepeatOverrides = [];
+
+  @override
+  Future<List<ParameterSnapshot>> getParameters() async => parameters;
+
+  @override
+  Future<void> setParameterOverride(int index, double normalized) async {
+    parameterOverrides.add((index, normalized));
+  }
+
+  @override
+  Future<void> clearParameterOverride(int index) async {
+    clearedParameterOverrides.add(index);
+  }
+
+  @override
+  Future<void> clearParameterSettings() async {
+    clearParameterSettingsCalls++;
+  }
+
+  @override
+  Future<void> setParameterRepeat(int index, bool? repeat) async {
+    parameterRepeats.add((index, repeat));
+  }
+
+  @override
+  Future<void> setModelRepeatOverride(bool? repeat) async {
+    modelRepeatOverrides.add(repeat);
   }
 
   @override
@@ -753,6 +792,63 @@ void main() {
 
       // Drain the 4s auto-hide timer armed by the button press so no
       // timer is left pending at teardown.
+      await tester.pump(const Duration(seconds: 5));
+    },
+  );
+
+  testWidgets(
+    'parameter tab in the control sheet pins a parameter through the bridge',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final api = _FakeRendererApi(motionGroups: ['Idle'])
+        ..parameters = [
+          ParameterSnapshot(
+            index: 0,
+            id: 'ParamAngleX',
+            minimum: -30,
+            maximum: 30,
+            defaultValue: 0,
+            value: 0,
+            repeat: false,
+          ),
+        ];
+      await tester.pumpWidget(
+        _harness(
+          rendererApi: api,
+          selectedModelPath: '/models/test/test_model.model3.json',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Motions'));
+      await tester.pumpAndSettle();
+
+      // The sheet carries both surfaces behind one entry point.
+      expect(find.widgetWithText(Tab, 'Parameters'), findsOneWidget);
+      await tester.tap(find.widgetWithText(Tab, 'Parameters'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('ParamAngleX'), findsOneWidget);
+      expect(find.text('0 pinned / 1'), findsOneWidget);
+
+      // Dragging the slider pins the parameter: the panel forwards a
+      // normalized position and the provider takes it to the bridge.
+      await tester.drag(find.byType(Slider), const Offset(40, 0));
+      await tester.pumpAndSettle();
+      expect(api.parameterOverrides, isNotEmpty);
+      expect(api.parameterOverrides.last.$1, 0);
+      expect(api.parameterOverrides.last.$2, greaterThan(0.5));
+      expect(find.text('1 pinned / 1'), findsOneWidget);
+
+      // Reset all releases every pin and the model-wide repeat override.
+      await tester.tap(find.text('Reset all'));
+      await tester.pumpAndSettle();
+      expect(api.clearParameterSettingsCalls, 1);
+      expect(find.text('0 pinned / 1'), findsOneWidget);
+
       await tester.pump(const Duration(seconds: 5));
     },
   );

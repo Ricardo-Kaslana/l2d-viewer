@@ -1,4 +1,5 @@
 import 'package:live2d_viewer/providers/renderer_provider.dart';
+import 'package:live2d_viewer/src/rust/render/parameters.dart';
 import 'package:live2d_viewer/src/rust/render/frame_driver.dart';
 
 /// Test-only no-op renderer API.
@@ -59,6 +60,24 @@ class StubRendererApi implements RendererApi {
 
   @override
   Future<void> clearLookAt() async {}
+
+  @override
+  Future<List<ParameterSnapshot>> getParameters() async => const [];
+
+  @override
+  Future<void> setParameterOverride(int index, double normalized) async {}
+
+  @override
+  Future<void> clearParameterOverride(int index) async {}
+
+  @override
+  Future<void> clearParameterSettings() async {}
+
+  @override
+  Future<void> setParameterRepeat(int index, bool? repeat) async {}
+
+  @override
+  Future<void> setModelRepeatOverride(bool? repeat) async {}
 
   @override
   Future<void> resize(int width, int height) async {}

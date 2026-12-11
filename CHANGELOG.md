@@ -29,6 +29,13 @@ The project intends to use semantic versioning for tagged releases.
   the movement is eased, clamped to the model's gaze range, and recentres when
   the pointer leaves the surface. Positions are normalized against the surface,
   so window resizing, zoom, and pan do not skew the target.
+- The Viewer gained a parameter panel. The Motions sheet now has a
+  **Parameters** tab (and the desktop overlay a **Parameters** button) listing
+  every model parameter with a slider, its native range/value, and its
+  repeat flag. Sliders pin a parameter to a manual value that survives the
+  animator's per-frame reset; pins can be released per parameter or all at
+  once. A model-wide **Model / Wrap / Clamp** selector overrides the repeat
+  flags the model authored.
 
 ### Fixed
 

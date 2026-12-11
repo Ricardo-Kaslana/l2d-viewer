@@ -14,6 +14,7 @@ use crate::render::look_at::LookAtSlot;
 use crate::render::motion_import::{
     inspect_motion3 as inspect_motion3_bytes, ImportedMotionGroup, MotionFileInfo,
 };
+use crate::render::parameters::ParameterSnapshot;
 use crate::render::renderer::{Live2dRenderer, ModelInfo, MotionGroupsSnapshot};
 use crate::render::texture_export::SharedTextureHandle;
 
@@ -218,6 +219,74 @@ impl RendererHandle {
                 e.into_inner()
             })
             .reset();
+        Ok(())
+    }
+
+    /// Snapshot of the loaded model's parameters for the Viewer's parameter
+    /// panel: native ranges, defaults, the value evaluated on the last frame,
+    /// any pending manual override, and the effective repeat flag.
+    ///
+    /// Empty when no model is loaded.
+    pub fn get_parameters(&self) -> Result<Vec<ParameterSnapshot>, HostError> {
+        let renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(renderer.parameters())
+    }
+
+    /// Pin a parameter to a normalized `0.0..=1.0` slider position.
+    ///
+    /// Mocari maps the position onto the model's declared range, so the panel
+    /// never needs to know whether a parameter is measured in degrees or unit
+    /// offsets. The pin survives the animator's per-frame reset to model
+    /// defaults (overrides are re-applied after the controllers and before
+    /// physics) until `clear_parameter_override`. A no-op when no model is
+    /// loaded or the index/position is invalid.
+    pub fn set_parameter_override(&self, index: u32, normalized: f32) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        if !renderer.set_parameter_override(index, normalized) {
+            log::debug!("[live2d] set_parameter_override: index {index} -> {normalized} rejected");
+        }
+        Ok(())
+    }
+
+    /// Release one parameter's pin; the next frame evaluates it normally.
+    pub fn clear_parameter_override(&self, index: u32) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        renderer.clear_parameter_override(index);
+        Ok(())
+    }
+
+    /// Release every parameter pin (the panel's "reset all").
+    pub fn clear_parameter_overrides(&self) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        renderer.clear_parameter_overrides();
+        Ok(())
+    }
+
+    /// Override one parameter's repeat flag: `Some(true)` wraps out-of-range
+    /// values around its range, `Some(false)` clamps them, and `None` restores
+    /// the flag the model authored.
+    pub fn set_parameter_repeat(&self, index: u32, repeat: Option<bool>) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        if !renderer.set_parameter_repeat(index, repeat) {
+            log::debug!("[live2d] set_parameter_repeat: index {index} rejected");
+        }
+        Ok(())
+    }
+
+    /// Override the repeat flag for every parameter, or restore the model's
+    /// authored flags with `None`.
+    pub fn set_model_repeat_override(&self, repeat: Option<bool>) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        renderer.set_model_repeat_override(repeat);
+        Ok(())
+    }
+
+    /// Release every manual parameter setting: pins, per-parameter repeat
+    /// overrides, and the model-wide repeat override (the panel's "reset
+    /// all").
+    pub fn clear_parameter_settings(&self) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        renderer.clear_parameter_settings();
         Ok(())
     }
 
@@ -894,6 +963,25 @@ mod tests {
     }
 
     #[test]
+    fn handle_get_parameters_without_model_is_empty() {
+        let Some(handle) = try_new_handle() else {
+            eprintln!("skip: no GPU available for headless renderer");
+            return;
+        };
+        let parameters = handle.get_parameters().unwrap();
+        assert!(
+            parameters.is_empty(),
+            "no model is loaded, so the panel must get an empty snapshot"
+        );
+        // The mutating calls are no-ops without a stage; they must not panic.
+        handle.set_parameter_override(0, 0.5).unwrap();
+        handle.set_parameter_repeat(0, Some(true)).unwrap();
+        handle.set_model_repeat_override(Some(false)).unwrap();
+        handle.clear_parameter_override(0).unwrap();
+        handle.clear_parameter_overrides().unwrap();
+    }
+
+    #[test]
     fn handle_zoom_does_not_panic_without_model() {
         let Some(handle) = try_new_handle() else {
             eprintln!("skip: no GPU available for headless renderer");
@@ -950,6 +1038,90 @@ mod tests {
         assert!(
             result.is_err(),
             "render_to_texture should fail when no model is loaded"
+        );
+    }
+
+    /// Pins, releases, and repeat overrides must survive the animator's
+    /// per-frame reset to model defaults: `ModelAnimator::update` calls
+    /// `reset_parameters()` first and `apply_parameter_overrides()` after the
+    /// controllers, so a manual pin has to come back every frame.
+    #[test]
+    #[ignore = "requires a GPU and L2D_TEST_MODEL"]
+    fn parameter_overrides_and_repeat_round_trip_through_the_handle() {
+        let Some(handle) = try_new_handle() else {
+            panic!("this test needs a GPU adapter");
+        };
+        let model_path = test_model_path();
+        handle
+            .load_model(model_path.to_string_lossy().to_string(), Vec::new())
+            .unwrap();
+
+        let parameters = handle.get_parameters().unwrap();
+        assert!(
+            !parameters.is_empty(),
+            "a loaded model must expose parameters"
+        );
+        let Some(parameter) = parameters.iter().find(|p| p.maximum > p.minimum) else {
+            panic!("model exposes no parameter with a usable range");
+        };
+        let index = parameter.index;
+        let expected = parameter.minimum + (parameter.maximum - parameter.minimum) * 0.5;
+
+        handle.set_parameter_override(index, 0.5).unwrap();
+        let pinned = handle
+            .get_parameters()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.index == index)
+            .unwrap();
+        let pinned_value = pinned.override_value.expect("override must be stored");
+        assert!(
+            (pinned_value - expected).abs() < 1e-4,
+            "normalized 0.5 must map to the range midpoint: {pinned_value} vs {expected}"
+        );
+
+        // A rendered frame resets parameters to defaults and re-applies
+        // overrides; the pin must still be there afterwards.
+        handle.render_to_texture().unwrap();
+        let after_frame = handle
+            .get_parameters()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.index == index)
+            .unwrap();
+        assert!(
+            after_frame.override_value.is_some(),
+            "the per-frame reset must not drop a manual override"
+        );
+
+        // Per-parameter repeat override flips the effective flag, and the
+        // model-wide override wins over it.
+        let flipped = !after_frame.repeat;
+        handle.set_parameter_repeat(index, Some(flipped)).unwrap();
+        assert_eq!(
+            handle
+                .get_parameters()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.index == index)
+                .unwrap()
+                .repeat,
+            flipped
+        );
+        handle.set_model_repeat_override(Some(true)).unwrap();
+        assert!(
+            handle.get_parameters().unwrap().iter().all(|p| p.repeat),
+            "the model-wide repeat override applies to every parameter"
+        );
+
+        handle.clear_parameter_overrides().unwrap();
+        assert!(
+            handle
+                .get_parameters()
+                .unwrap()
+                .iter()
+                .all(|p| p.override_value.is_none()),
+            "clear_parameter_overrides must release every pin"
         );
     }
 

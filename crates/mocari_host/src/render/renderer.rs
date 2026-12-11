@@ -24,6 +24,7 @@ use crate::render::fit::{fit_model_matrix, fit_model_scales, model_bounds};
 use crate::render::gesture::GestureSlot;
 use crate::render::look_at::LookAtSlot;
 use crate::render::motion_import::{load_group_motions, normalize_group_name, ImportedMotionGroup};
+use crate::render::parameters::{self, ParameterSnapshot};
 use crate::render::shared_offscreen::SharedOffscreenTexture;
 
 /// Upper bound on the per-frame `dt` passed to `update_frame`.
@@ -484,6 +485,94 @@ impl Live2dRenderer {
             .animator
             .motions
             .play(MotionPlayer::new(motion), MotionPriority::Normal);
+    }
+
+    // ------------------------------------------------------------------
+    // Parameter panel (manual overrides + repeat flags)
+    // ------------------------------------------------------------------
+
+    /// Snapshot of the loaded model's parameters, in model order.
+    ///
+    /// Empty before a model is loaded. Values are read between frames, so
+    /// they reflect the last evaluated frame, not a half-updated state.
+    pub fn parameters(&self) -> Vec<ParameterSnapshot> {
+        match self.stage.as_ref() {
+            Some(stage) => parameters::snapshot(&stage.runtime),
+            None => Vec::new(),
+        }
+    }
+
+    /// Pin a parameter to a normalized slider position (`0.0..=1.0`).
+    ///
+    /// Mocari maps the position onto the model's declared range (and honors
+    /// the parameter's repeat flag) before storing the override, so the panel
+    /// never has to know the model's units. Returns `false` when no model is
+    /// loaded or the index/position is invalid.
+    pub fn set_parameter_override(&mut self, index: u32, normalized: f32) -> bool {
+        let Some(stage) = self.stage.as_mut() else {
+            return false;
+        };
+        stage
+            .runtime
+            .set_parameter_override_normalized_by_index(index as usize, normalized)
+    }
+
+    /// Release one parameter's pin. The next frame evaluates it normally.
+    pub fn clear_parameter_override(&mut self, index: u32) {
+        if let Some(stage) = self.stage.as_mut() {
+            stage
+                .runtime
+                .clear_parameter_override_by_index(index as usize);
+        }
+    }
+
+    /// Release every parameter pin (the panel's "reset all").
+    pub fn clear_parameter_overrides(&mut self) {
+        if let Some(stage) = self.stage.as_mut() {
+            stage.runtime.clear_parameter_overrides();
+        }
+    }
+
+    /// Override one parameter's repeat flag: `Some(true)` wraps out-of-range
+    /// values around its range, `Some(false)` clamps, `None` restores the
+    /// model's authored flag.
+    pub fn set_parameter_repeat(&mut self, index: u32, repeat: Option<bool>) -> bool {
+        let Some(stage) = self.stage.as_mut() else {
+            return false;
+        };
+        // Mocari addresses repeat by id; the panel works in model-order
+        // indices so it does not have to guess which ids are present.
+        let Some(id) = stage.runtime.parameter_ids().get(index as usize).cloned() else {
+            return false;
+        };
+        stage.runtime.set_parameter_repeat(&id, repeat)
+    }
+
+    /// Override the repeat flag for every parameter at once, or restore the
+    /// model's authored flags with `None`.
+    pub fn set_model_repeat_override(&mut self, repeat: Option<bool>) {
+        if let Some(stage) = self.stage.as_mut() {
+            stage.runtime.set_model_repeat_override(repeat);
+        }
+    }
+
+    /// Release every manual parameter setting: pins, per-parameter repeat
+    /// overrides, and the model-wide repeat override (the panel's "reset
+    /// all").
+    ///
+    /// Mocari has no bulk "clear repeat overrides" call, so this walks the id
+    /// list once. The clone keeps the runtime borrow in a single mutable
+    /// scope; the panel only calls this on an explicit reset, never per frame.
+    pub fn clear_parameter_settings(&mut self) {
+        let Some(stage) = self.stage.as_mut() else {
+            return;
+        };
+        stage.runtime.clear_parameter_overrides();
+        stage.runtime.set_model_repeat_override(None);
+        let ids = stage.runtime.parameter_ids().to_vec();
+        for id in &ids {
+            stage.runtime.set_parameter_repeat(id, None);
+        }
     }
 
     // ------------------------------------------------------------------
