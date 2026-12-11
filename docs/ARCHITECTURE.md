@@ -112,14 +112,18 @@ renderer but differ in where they wait for GPU completion.
 ## Renderer and dependency boundaries
 
 - Keep platform-specific code behind `cfg(target_os = ...)`.
-- Keep the vendored Mocari patch intact. The local modifications and upgrade
-  checklist are in `third_party/mocari/UPSTREAM.md`.
+- Keep the vendored Mocari patch intact and attributable. Patch notes are in
+  `third_party/mocari/UPSTREAM.md`; the change and upgrade policy is
+  `docs/VENDORING.md`. A vendor edit must regenerate
+  `third_party/mocari/VENDOR.lock` in the same change.
 - Do not reintroduce the removed built-in model extraction or a fake bundled
   sample. Test models are supplied through environment variables.
 
 ## Related documents
 
 - `docs/MODELS.md` — asset licensing, test models, remote catalogs.
+- `docs/VENDORING.md` — vendored dependency policy, provenance ledger, and
+  upgrade workflow.
 - `docs/DEBUGGING.md` — build/run and platform smoke checks.
 - `docs/postmortem/` — the incidents behind the invariants above.
 - `AGENTS.md` — concise maintainer/AI working agreement.

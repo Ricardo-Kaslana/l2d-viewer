@@ -55,6 +55,14 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev
       - run: cargo check --workspace --all-targets
 
+  vendor-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replay the Mocari patch series
+        run: bash scripts/vendor-mocari.sh --verify
+
   flutter-analyze:
     runs-on: ubuntu-latest
     timeout-minutes: 30

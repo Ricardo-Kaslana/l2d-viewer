@@ -55,7 +55,9 @@ A green automated run must not be described as GPU or real-model coverage.
 - No audio or hit-area integration.
 - No Google Play submission; the all-files storage permission is a policy risk.
 - Remote downloads are unauthenticated beyond HTTPS and the index SHA-256.
-- The vendored Mocari patch must be re-validated on every upstream upgrade.
+- The vendored Mocari patch must be re-validated on every upstream upgrade; it is
+  now a replayable six-patch series (`scripts/vendor-mocari.sh --verify`, CI job
+  `vendor-replay`). Policy, ledger, and gates: `docs/VENDORING.md`.
 
 ## Next milestones
 

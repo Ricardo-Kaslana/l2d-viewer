@@ -1,0 +1,181 @@
+[mocari] Asset-gated test fixtures
+
+Problem: several unit tests read a Hiyori sample that the crate does not ship,
+so `cargo test --lib` cannot pass from the vendored tree; other tests hard-code
+that model path.
+Change: add a test_support module resolving L2D_TEST_MODEL, mark the
+Hiyori-specific tests #[ignore], and rephrase model-dependent assertions as
+range invariants.
+Tests: cargo test --manifest-path third_party/mocari/Cargo.toml --lib
+Upstream: local-only (test hygiene; assets are excluded from the crate)
+
+diff --git a/src/lib.rs b/src/lib.rs
+index 3d7ff39721fad6dcebed29e3e5386819c9f7fa52..917c8a4f1f0829ccd73ce9cac642d8f4bfea612d 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -55,6 +55,9 @@ pub mod render;
+ /// Mutable model state used for parameter edits, pose updates, and mesh output.
+ pub mod runtime;
+ 
++#[cfg(test)]
++mod test_support;
++
+ pub use crate::core::{DrawableId, Id, ParameterId, PartId};
+ pub use crate::error::{Error, Result};
+ pub use crate::expression::{ExpressionManager, ExpressionPlayer};
+diff --git a/src/moc3/keyform_bindings.rs b/src/moc3/keyform_bindings.rs
+index 5132f7dbd48ff56753301a7c437dbd0b68b8533b..82a32999adf332a491d8ed8da8c788754c29cfba 100644
+--- a/src/moc3/keyform_bindings.rs
++++ b/src/moc3/keyform_bindings.rs
+@@ -286,8 +286,16 @@ mod tests {
+     }
+ 
+     #[test]
++    #[ignore = "requires local Hiyori sample assets"]
+     fn hiyori_binding_parameter_map_matches_layout() {
+-        let bytes = std::fs::read("assets/models/Hiyori/Hiyori.moc3").unwrap();
++        // Local-only asset (gitignored); layout constants below are
++        // Hiyori-specific.
++        let path = concat!(
++            env!("CARGO_MANIFEST_DIR"),
++            "/assets/models/Hiyori/Hiyori.moc3"
++        );
++        let bytes = std::fs::read(path)
++            .expect("requires local Hiyori sample assets in third_party/mocari/assets");
+         let bindings = Moc3KeyformBindings::parse(&bytes).unwrap();
+ 
+         // 70 parameters, 72 bindings: parameters 30 and 31 each own two bindings,
+@@ -301,4 +309,24 @@ mod tests {
+         assert_eq!(bindings.binding_parameter_indices[70], 68);
+         assert_eq!(bindings.binding_parameter_indices[71], 69);
+     }
++
++    #[test]
++    #[ignore = "requires L2D_TEST_MODEL"]
++    fn external_model_binding_parameter_map_is_valid() {
++        let Some(path) = crate::test_support::test_moc3_path() else {
++            panic!("set L2D_TEST_MODEL to a valid .model3.json");
++        };
++        let bytes = std::fs::read(path).unwrap();
++        let bindings = Moc3KeyformBindings::parse(&bytes).unwrap();
++
++        let parameter_count = bindings.parameter_default_values().len();
++        assert!(parameter_count > 0);
++        assert!(!bindings.binding_parameter_indices.is_empty());
++        for &parameter in &bindings.binding_parameter_indices {
++            assert!(
++                (parameter as usize) < parameter_count,
++                "binding maps to out-of-range parameter {parameter} (count {parameter_count})"
++            );
++        }
++    }
+ }
+diff --git a/src/moc3/parts.rs b/src/moc3/parts.rs
+index 638435b4302e4385d9af2a0bf316a49a8e273acc..fc7d706231f1664a8a69bfe2d7f2c1ddfe813dd1 100644
+--- a/src/moc3/parts.rs
++++ b/src/moc3/parts.rs
+@@ -160,8 +160,16 @@ mod tests {
+     use super::*;
+ 
+     #[test]
++    #[ignore = "requires local Hiyori sample assets"]
+     fn parses_hiyori_parts_with_default_opacity() {
+-        let bytes = std::fs::read("assets/models/Hiyori/Hiyori.moc3").unwrap();
++        // Local-only asset (gitignored); the constants below are
++        // Hiyori-specific.
++        let path = concat!(
++            env!("CARGO_MANIFEST_DIR"),
++            "/assets/models/Hiyori/Hiyori.moc3"
++        );
++        let bytes = std::fs::read(path)
++            .expect("requires local Hiyori sample assets in third_party/mocari/assets");
+         let parts = Moc3Parts::parse(&bytes).unwrap();
+         let bindings = Moc3KeyformBindings::parse(&bytes).unwrap();
+         let parameters = bindings.parameter_default_values();
+@@ -174,4 +182,29 @@ mod tests {
+             assert!((opacity - 1.0).abs() < 1e-6);
+         }
+     }
++
++    #[test]
++    #[ignore = "requires L2D_TEST_MODEL"]
++    fn parses_external_model_parts_with_sane_default_opacities() {
++        // The model is supplied by the caller. Multi-variant rigs do not
++        // necessarily default every part to opacity 1.0, so assert range
++        // invariants only.
++        let Some(path) = crate::test_support::test_moc3_path() else {
++            panic!("set L2D_TEST_MODEL to a valid .model3.json");
++        };
++        let bytes = std::fs::read(path).unwrap();
++        let parts = Moc3Parts::parse(&bytes).unwrap();
++        let bindings = Moc3KeyformBindings::parse(&bytes).unwrap();
++        let parameters = bindings.parameter_default_values();
++
++        assert!(parts.part_count() > 0);
++        for part_index in 0..parts.part_count() {
++            if let Some(opacity) = parts.interpolate_opacity(part_index, &bindings, parameters) {
++                assert!(
++                    opacity.is_finite() && (-1e-6..=1.0 + 1e-6).contains(&opacity),
++                    "part {part_index} default opacity out of range: {opacity}"
++                );
++            }
++        }
++    }
+ }
+diff --git a/src/runtime.rs b/src/runtime.rs
+index 465061f3745c0828b2a5586ad2bd6edadc0cad3a..af7771f5e2f9ed8d57ca928b9fa1b0a5229c3449 100644
+--- a/src/runtime.rs
++++ b/src/runtime.rs
+@@ -860,8 +860,14 @@ mod tests {
+     };
+ 
+     #[test]
++    #[ignore = "requires L2D_TEST_MODEL"]
+     fn part_keyform_opacity_does_not_drive_drawable_visibility() {
+-        let mut model = load_model_runtime("assets/models/Hiyori/Hiyori.model3.json").unwrap();
++        // Any loaded model works as scaffolding — all relevant fields are
++        // replaced with synthetic data below.
++        let Some(model_path) = crate::test_support::test_model_path() else {
++            panic!("set L2D_TEST_MODEL to a valid .model3.json");
++        };
++        let mut model = load_model_runtime(&model_path).unwrap();
+         let runtime = model.runtime_mut();
+         runtime.art_meshes = Moc3ArtMeshes::from_parts(
+             vec![Moc3ArtMeshInfo::new(0, 0, 3, 0, 0, 3, 0, 0)],
+@@ -879,6 +885,9 @@ mod tests {
+ 
+         runtime.update_part_opacities();
+ 
++        // Reference runtime semantics: a part's keyform opacity is not applied
++        // to rendering. Parts only hide drawables via user/pose overrides or
++        // when their keyform band is out of range.
+         assert_eq!(runtime.drawable_part_opacities(), vec![1.0]);
+     }
+ }
+diff --git a/src/test_support.rs b/src/test_support.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..fc641d86548fa977816418f09d16d94f8e44780a
+--- /dev/null
++++ b/src/test_support.rs
+@@ -0,0 +1,21 @@
++//! Test-only helpers for locating a user-supplied model.
++//!
++//! The repository does not distribute model assets. Asset-dependent tests
++//! read `L2D_TEST_MODEL` (a `.model3.json` path) and are marked ignored so a
++//! normal test run cannot silently pass without them.
++
++use std::path::PathBuf;
++
++pub(crate) fn test_model_path() -> Option<PathBuf> {
++    let path = PathBuf::from(std::env::var_os("L2D_TEST_MODEL")?);
++    path.is_file().then_some(path)
++}
++
++pub(crate) fn test_moc3_path() -> Option<PathBuf> {
++    let model = test_model_path()?;
++    let bytes = std::fs::read(&model).ok()?;
++    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
++    let moc = json.get("FileReferences")?.get("Moc")?.as_str()?;
++    let path = model.parent()?.join(moc);
++    path.is_file().then_some(path)
++}

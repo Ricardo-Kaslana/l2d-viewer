@@ -6,8 +6,10 @@ The current code, tests, and build configuration take priority over this file.
 ## Project shape
 
 - Flutter app in `app/`; Rust host/runtime in `crates/mocari_host/`.
-- Vendored, patched Mocari in `third_party/mocari/`. Read
-  `third_party/mocari/UPSTREAM.md` before changing or upgrading it.
+- Vendored, patched Mocari in `third_party/mocari/`. Read `docs/VENDORING.md`
+  (policy, workflows, gates) and `third_party/mocari/UPSTREAM.md` (patch notes)
+  before changing or upgrading it; a vendor edit must regenerate
+  `third_party/mocari/VENDOR.lock` in the same change.
 - No model assets are bundled. Tests use `L2D_TEST_MODEL` and are ignored by
   default.
 - Public entry docs are English. Active postmortems are Chinese with English
@@ -23,6 +25,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test -p mocari_host --example render_poc
 cargo test --manifest-path third_party/mocari/Cargo.toml --lib
+bash scripts/vendor-mocari.sh --verify   # vendored tree still matches patches/series
 ```
 
 From `app/`:
@@ -110,6 +113,8 @@ Commit generated diffs with API changes. `ci.yml` checks for drift.
 
 - Keep changes focused; separate mechanical formatting from behavior changes.
 - Add regression tests at the lowest useful layer.
+- Never change a vendored dependency without ledger and patch-notes updates;
+  see `docs/VENDORING.md`. Treat `VENDOR.lock` diffs as part of the review.
 - Update `docs/STATUS.md`, `CHANGELOG.md`, and user docs when behavior or
   compatibility changes.
 - Check `git diff --check` and `git status --short` before committing.

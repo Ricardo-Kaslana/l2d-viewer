@@ -1,0 +1,466 @@
+# Vendored Dependency Policy
+
+- **Status:** active
+- **Applies to:** `third_party/mocari/` (vendored Mocari runtime) and any future
+  vendored crate
+- **Owner:** maintainers (`AGENTS.md`)
+- **Review:** every upstream release, and at least once a quarter
+- **Related:** `third_party/mocari/UPSTREAM.md` (concrete patch notes),
+  `docs/ARCHITECTURE.md` (dependency boundaries), `docs/MODELS.md`,
+  `docs/STATUS.md`, `AGENTS.md`
+
+## 1. Why this exists
+
+Mocari implements Cubism-compatible runtime semantics, so its behavior is part
+of our product, not an implementation detail. Upstream ships often (19 crate
+versions between June and December 2026) and does not publish a changelog, so
+every upgrade is a code review by diff. At the same time, several local
+modifications encode incident findings that upstream does not implement.
+
+Without a written process, an upgrade degenerates into archaeology: someone
+diffs a hand-edited tree against a downloaded tarball, guesses which lines are
+local, and hopes the tests catch the rest. This document replaces that with
+attribution, a repeatable workflow, and automated drift detection.
+
+## 2. Scope and non-goals
+
+In scope: the vendored tree, its provenance record, local modifications, and
+upgrades against upstream releases.
+
+Out of scope: ordinary crates.io dependencies (`wgpu`, `serde`, `flutter_rust_bridge`,
+…), which keep normal caret ranges and lockfile discipline. Also out of scope:
+shipping model assets, which `docs/MODELS.md` governs.
+
+## 3. Vocabulary
+
+| Term | Meaning |
+| --- | --- |
+| **Baseline** | A pristine upstream release: exact version, git SHA, crate SHA-256. |
+| **Vendored tree** | `third_party/mocari/` as committed: baseline plus local modifications. |
+| **Local modification** | Any deliberate delta against the baseline. |
+| **Patch set** | The ordered, replayable representation of local modifications (stage 1). |
+| **Drift** | The vendored tree differing from baseline plus declared modifications. |
+| **Ledger** | `third_party/mocari/VENDOR.lock` plus the patch notes in `UPSTREAM.md`. |
+| **Rehearsal** | A throwaway three-way merge that measures upgrade cost before committing to it. |
+
+## 4. Invariants
+
+Rules are numbered so reviews and postmortems can cite them.
+
+- **V1 — Upstream is the default.** A local modification is allowed only when
+  the solution cannot live in `crates/mocari_host/` and upstream does not
+  already provide the behavior. Every modification ships with a test that
+  fails without it.
+- **V2 — Every line is attributable.** The tree is either reproducible from
+  baseline plus patch set (stage 1), or matches the ledger exactly (stage 0).
+  There is no third state.
+- **V3 — The ledger never lags the tree.** A vendor edit, its tests, the
+  `VENDOR.lock` regeneration, and the `UPSTREAM.md` row land in one commit or
+  one reviewable series.
+- **V4 — No silent upstream inheritance.** On every upgrade, each previously
+  patched site is re-verified against the Cubism reference behavior. "Upstream
+  changed it" is not a resolution by itself.
+- **V5 — Provenance is pinned.** Version plus git SHA plus crate checksum. No
+  branch refs, no floating git dependencies, no lockfile churn taken on trust.
+- **V6 — Business logic stays in the host.** The vendored crate carries model
+  and rendering semantics only. App behavior (fitting, gestures, frame
+  lifecycle, platform surfaces) belongs to `crates/mocari_host/`.
+- **V7 — Compliance holds.** `LICENSE` and copyright notices stay intact,
+  nothing is published to crates.io, and the public-tree check gains no new
+  violations. It currently reports pre-existing false positives (section 13).
+- **V8 — Evidence matches the layer.** A model-less CI run is not evidence of
+  GPU or real-model coverage; those gates are recorded manually.
+
+## 5. Maturity stages
+
+| Stage | Delta representation | Upgrade cost | Status |
+| --- | --- | --- | --- |
+| **S0** | Inline hand-edited tree, pinned by `VENDOR.lock`, described in `UPSTREAM.md` | High: the delta has no identity, conflicts cannot be attributed | superseded 2026-12-11 |
+| **S1** | `third_party/mocari/patches/NNNN-*.patch` + `series`, tree rebuilt by `scripts/vendor-mocari.*` | Medium: conflicts land on a named patch | **current** |
+| **S2** | Same as S1, with every local patch having an upstream issue or PR, and ≤ 2 remaining | Low | long-term |
+| **S3** | Dedicated fork with allocated maintenance budget | Highest, explicit decision | escape hatch |
+
+The project is at **S1**: six patches, replay verified byte for byte against the
+previous tree. Section 17 records the migration and the remaining gaps.
+
+## 6. Source of truth and layout
+
+```
+third_party/mocari/
+  src/ tests/ examples/    # rebuilt from baseline + patches  (hashed)
+  Cargo.toml Cargo.lock    # rebuilt from baseline + patches  (hashed)
+  patches/series           # ordered patch list               (not hashed)
+  patches/NNNN-*.patch     # one logical change per file      (not hashed)
+  upstream/mocari-<v>.crate# pinned pristine archive          (not hashed)
+  UPSTREAM.md              # patch rationale + upgrade notes  (hand-written)
+  VENDOR.lock              # provenance + file hashes         (generated body)
+  LICENSE README.md        # upstream docs                    (not hashed)
+```
+
+Hashed scope is deliberate: `src/`, `tests/`, `examples/`, `Cargo.toml`, and
+`Cargo.lock`. Documentation edits must not churn the ledger; code and
+dependency edits must.
+
+The hashed paths are build products: edit `patches/`, then rebuild with
+`scripts/vendor-mocari.sh` (or `.ps1`). `--verify` reconstructs into a temporary
+directory and compares, which is what CI runs. Because the pristine crate is
+committed under `upstream/`, replay needs no network.
+
+## 7. The provenance ledger
+
+`third_party/mocari/VENDOR.lock` has two parts:
+
+- a hand-maintained header with `baseline-version`, `upstream-git-sha1`,
+  `crate-sha256`, the patch-set stage, and the hashed scope;
+- generated `sha256 <hash>  <path>` lines for every hashed file.
+
+With stage 1 the `patch-set` header names `patches/series`; the hash body stays
+as a second line of defense against edits made outside the rebuild script.
+
+Regenerate after an intentional change:
+
+```bash
+UPDATE_VENDOR_MANIFEST=1 cargo test -p mocari_host --test vendor_manifest_test
+```
+
+Check mode runs in `cargo test --workspace` with no extra CI wiring:
+`crates/mocari_host/tests/vendor_manifest_test.rs` verifies the header keys and
+every file hash, and fails with `modified` / `added` / `removed` paths when the
+tree drifts.
+
+Review rule: a pull request that touches hashed vendor paths without a
+`VENDOR.lock` diff is incomplete, and a `VENDOR.lock` diff without a matching
+code change is suspicious. Reviewers read the lock diff as the change manifest.
+
+`UPSTREAM.md` remains the human-readable companion: why each modification
+exists, which files it touches, and which test proves it.
+
+## 8. Decision table
+
+| Need | Wrong move | Right move |
+| --- | --- | --- |
+| Host-specific behavior (fit, gestures, frame loop) | Patching the crate | Implement in `crates/mocari_host/` (V6) |
+| A value or mapping that upstream hardcodes | Forking the parser | Adapt in the host, or request a knob upstream |
+| Cubism semantics upstream gets wrong | Living with it | Patch + upstream issue (V1, V4) |
+| Exporters that violate the spec in a recoverable way | Rejecting the model | Patch + regression test |
+| Performance in the dependency's hot path | "It looks faster" | Patch only with a measurement and an equivalence test |
+| API surface upstream does not expose | Copying its internals into the host | Thin adapter in the host, or upstream PR |
+| Roadmap divergence | Silent drift | Stage S3 decision with a budget (section 15) |
+
+Two worked examples from this repository:
+
+- Cubism hides art meshes when a bound parameter leaves the keyform range;
+  upstream clamps to the nearest keyform. The behavior lives inside mesh
+  generation, so it cannot be adapted in the host — it is patched, and it is the
+  first candidate for an upstream PR.
+- Some exporters write `-1` as a "no mask" placeholder. Upstream rejects the
+  index; a four-line filter plus a regression test is cheaper than a fork-wide
+  convention.
+
+## 9. Patch-set conventions (stage 1 target)
+
+- **Naming:** `NNNN-kebab-case-title.patch`, four digits, ordered by dependency.
+  `patches/series` lists the order.
+- **Granularity:** one logical change per patch. Formatting and line-ending
+  normalization happen in a separate, dedicated patch — never mixed into a
+  behavior patch.
+- **Standalone requirement:** each patch applies cleanly on its predecessor and
+  keeps `cargo test --manifest-path third_party/mocari/Cargo.toml --lib` green.
+  If a patch cannot stand alone, merge it with the patch it depends on instead
+  of committing a broken intermediate. Patches that repair the test harness go
+  first for the same reason: upstream excludes its sample assets, so fixture
+  work must precede any patch that claims a green suite.
+- **Tests:** every patch carries a test that fails without it. Asset-dependent
+  coverage (`L2D_TEST_MODEL`) is acceptable when the behavior is model-driven,
+  but then the test is named in the patch header.
+- **Header:** see Appendix C. Required fields: problem, change, why it cannot
+  live upstream or in the host, tests, upstream status.
+- **Upstream status enum:** `local-only`, `upstream-issue`, `upstream-pr`,
+  `upstream-merged`. A patch sitting at `local-only` for more than two upstream
+  releases triggers section 15.
+- **Size:** above ~400 changed lines, justify it in the header or split it.
+- **Bundling:** if a split would require a non-building intermediate, merge the
+  halves and say why in the header. `0005-mesh-slot-evaluation` records this
+  exception: the slot rewrite and the out-of-range semantics touch the same
+  functions.
+
+## 10. Workflow A — changing the vendored dependency
+
+1. **Reproduce** the defect or gap with a failing test at the lowest
+   responsible layer. If a host test can express it, the change probably
+   belongs in the host (V6).
+2. **Classify** the fix with the table in section 8. Record the decision in the
+   commit message or the patch header.
+3. **Patch minimally** — add or edit the patch in `patches/`, then rebuild the
+   tree with `scripts/vendor-mocari.sh`. Do not hand-edit `src/`; the replay
+   check will treat it as drift.
+4. **Add tests**: unit test in the vendor crate, plus a behavioral test when
+   the change affects rendering or model evaluation.
+5. **Regenerate the ledger** (section 7) and confirm the `VENDOR.lock` diff
+   matches the files you meant to touch.
+6. **Update `UPSTREAM.md`**: amend the relevant section now, or its ledger row
+   once stage 1 lands; link the postmortem if the change came from an incident,
+   and set the upstream status.
+7. **Run the gates** in section 12 for the touched layer.
+8. **Review**: the reviewer checks that the test fails without the patch, that
+   the lock diff matches the intent, and that no business logic slipped in.
+
+## 11. Workflow B — upgrading to a new upstream release
+
+**B1 — Detect.** The weekly upstream watch (section 13) or a manual check finds
+a release newer than `baseline-version`. Record version, date, git SHA, and
+crate checksum in `UPSTREAM.md`.
+
+**B2 — Triage (rehearsal, no product branch yet).**
+
+```bash
+# pristine baseline and candidate, side by side
+curl -fsSL -o base.crate https://static.crates.io/crates/mocari/mocari-<old>.crate
+curl -fsSL -o next.crate https://static.crates.io/crates/mocari/mocari-<new>.crate
+# extract both, then diff directory trees to size the release
+```
+
+Classify every changed upstream file against the ledger:
+
+| Upstream change | Action |
+| --- | --- |
+| Untouched local patch | Take upstream as-is |
+| Touched local patch file | Port deliberately (V4) |
+| Touched file that is local-only | Decide whether upstream now covers it |
+| New module or API | Note it as an opportunity, not a requirement |
+
+Then run a throwaway three-way merge to get a number, not a feeling: base =
+old crate, ours = vendored tree, theirs = new crate. Record conflicting files
+and hunk counts in the upgrade PR. As a reference point, 0.4.0 → 0.4.2 measured
+9 files and 44 hunks.
+
+**B3 — Rebase or port.**
+- `git rebase --onto upstream/<new> upstream/<old>` on the patch branch, or
+  apply the patches to the new crate and re-export them; either way the
+  resolved conflict belongs to a named patch, and each resolution gets one line
+  of rationale in the patch header.
+- Then rebuild with `scripts/vendor-mocari.sh` and run `-Verify`; never hand-fix
+  the generated tree, or the next replay will not match.
+
+Do not start the port before B2's go decision; a rehearsal that exceeds the
+fork budget (section 15) means escalation, not heroics.
+
+**B4 — Gates.** Section 12, including a model-backed run and the manual GPU
+checks. Pay particular attention to previously patched files: they are exactly
+where V4 failures hide.
+
+**B5 — Record.**
+- `UPSTREAM.md`: new baseline, SHA, checksum, date, decision rationale, any
+  patch that became obsolete or newly necessary.
+- `VENDOR.lock`: regenerate; the header's baseline and SHA fields change.
+- `docs/STATUS.md`: only when a user-visible capability changed.
+- `CHANGELOG.md`: only when behavior or compatibility changed.
+- Tag the vendor state (`<version>+mocari.<a.b.c>`) so rollback is one checkout.
+
+**Rollback:** revert the upgrade commit; the ledger and tree return together.
+Never leave a half-upgraded tree on a shared branch.
+
+## 12. Verification gates
+
+| Gate | Command | Covers | Required |
+| --- | --- | --- | --- |
+| Format | `cargo fmt --all -- --check` | style | every change |
+| Lint | `cargo clippy --workspace --all-targets -- -D warnings` | correctness smells | every change |
+| Workspace tests | `cargo test --workspace` (includes the vendor manifest guard) | attribution, host behavior | every change |
+| Vendor unit tests | `cargo test --manifest-path third_party/mocari/Cargo.toml --lib` | parser, deformers, mesh build | every vendor change |
+| Render PoC | `cargo test -p mocari_host --example render_poc` | render-loop wiring | render changes |
+| Model-backed | `L2D_TEST_MODEL=… cargo test --workspace -- --ignored` | real model evaluation | mesh/deformer/part changes |
+| Differential | per-drawable comparison against a Cubism-compatible viewer | Cubism parity | any change to mesh, deformer, part, or mask semantics |
+| Manual GPU | Windows D3D12 shared texture; Android Vulkan device | platform path | release, and any render change |
+
+A green run of the first five rows says nothing about the model-backed,
+differential, and manual rows (V8). Record manual checks in the PR description.
+
+## 13. Automation
+
+Wired today:
+
+- `crates/mocari_host/tests/vendor_manifest_test.rs` — provenance header check
+  and per-file drift detection, executed by `cargo test --workspace` on every
+  CI job that runs workspace tests.
+- `scripts/check-public-tree.sh` — asset/secret/license hygiene.
+- `scripts/vendor-mocari.sh` / `.ps1` — rebuild the tree from the pinned crate
+  and the patch series; `--verify` compares without writing. Run by the
+  `vendor-replay` CI job on every push and pull request.
+
+Known gap: that check currently fails on `HEAD` for two reasons unrelated to
+this policy — its private-path pattern matches documented placeholders (the
+Windows home-path examples quoted in `README.md` and `docs/ARCHITECTURE.md`), and
+it flags the `.codegraph/` entry in `.gitignore`. Fix the pattern or the allowlist before
+treating it as a hard release gate; do not delete required checks to silence it.
+
+Recommended next steps, each a small, isolated commit:
+
+1. **Upstream watch** (scheduled, weekly). Read `baseline-version` from
+   `VENDOR.lock`, compare with the latest crates.io release, and fail the job
+   when a newer release exists so maintainers notice without polling.
+
+   ```yaml
+   name: mocari-upstream-watch
+   on:
+     schedule: [{ cron: "0 3 * * 1" }]
+     workflow_dispatch:
+   jobs:
+     check:
+       runs-on: ubuntu-latest
+       steps:
+         - uses: actions/checkout@v4
+         - name: Compare vendored baseline with crates.io
+           run: |
+             baseline=$(sed -n 's/^# baseline-version *= *"\(.*\)"/\1/p' third_party/mocari/VENDOR.lock)
+             latest=$(curl -fsSL https://crates.io/api/v1/crates/mocari | jq -r '.crate.max_stable_version')
+             echo "vendored=$baseline latest=$latest"
+             test "$baseline" = "$latest" || {
+               echo "::warning::mocari $latest is newer than vendored $baseline"
+               exit 1
+             }
+   ```
+
+2. **PR rule**: touching hashed vendor paths without a `VENDOR.lock` change
+   fails review, and can be automated with a path filter once the workflow is
+   agreed.
+
+## 14. Reviews and responsibilities
+
+**Author**
+
+- Keeps the change attributable (V2, V3) and minimal (V1).
+- Runs the gates for the touched layer and states which ones they ran.
+- Updates the ledger and `UPSTREAM.md` in the same change.
+- Names the upstream status honestly; does not mark `upstream-issue` without a
+  link.
+
+**Reviewer**
+
+- Reads the `VENDOR.lock` diff as the change manifest.
+- Confirms at least one test fails without the patch.
+- Checks that no business logic entered the crate (V6).
+- Rejects style-only vendor edits, line-ending churn, and silent upstream
+  inheritance during upgrades (V4).
+
+## 15. Exit criteria and fork budget
+
+Escalate the maintenance model when any of these holds:
+
+- more than 8 active patches;
+- a patch that stays `local-only` across two upstream releases without an
+  upstream issue;
+- a rehearsal or rebase exceeding one person-day;
+- upstream silent on a correctness fix for two releases, or unresponsive for
+  six months;
+- the patch set blocks a feature the product needs.
+
+Escalation options, in order: open or escalate an upstream PR; drop or replace
+the behavior depending on the incident; move to S3 with an explicit budget and
+a named owner. "Keep carrying it privately" is not an option on this list.
+
+The reverse rule matters too: when upstream merges a local behavior, delete the
+patch within one release and record it in `UPSTREAM.md`. Carrying dead patches
+is how a fork rots.
+
+## 16. Anti-patterns
+
+- Hand-editing the vendored tree without regenerating `VENDOR.lock` (now a test
+  failure, but the habit is the problem).
+- Putting application logic in the vendored crate "because it was easier there".
+- Upgrading by copying the new tree over the old one and fixing what breaks.
+- Patches without tests, or tests that pass without the patch.
+- Accepting an upstream behavior change silently because the tests happened to
+  still pass on the sample model.
+- Marking a patch `upstream-issue` in the table without an actual link.
+- Publishing the fork, or renaming it as if it were upstream.
+
+## 17. Migration record
+
+**S0 → S1 completed 2026-12-11.**
+
+- Six patches under `third_party/mocari/patches/`, ordered by `series`.
+- `scripts/vendor-mocari.sh` and `.ps1` rebuild the tree and support
+  `--verify`; the pinned `mocari-0.4.0.crate` is committed under
+  `upstream/` so replay is hermetic.
+- CI job `vendor-replay` runs the comparison on every push and pull request.
+- Acceptance held: the series applies to the pristine crate and reproduces the
+  previous tree byte for byte (77 files compared); the reconstructed tree
+  passes `cargo test --manifest-path third_party/mocari/Cargo.toml --lib`.
+- `0005-mesh-slot-evaluation` records the one bundling exception (slot rewrite
+  plus out-of-range semantics); see section 9.
+- The out-of-range semantic now has model-free coverage: four unit tests pin the
+  single/multi-key boundary asymmetry and the snap epsilon, and one parts test
+  pins the hide cascade. Appendix B is updated.
+
+Remaining work, in order:
+
+1. Open the upstream issue or PR for the out-of-range semantic, link it from the
+   patch header and `UPSTREAM.md`, and move the patch from `local-only` to
+   `upstream-issue`.
+2. When upstream 0.4.2 or later is adopted, rebase patch by patch and record
+   the rehearsal numbers as before; the conflict count should now be readable
+   per patch instead of per file.
+
+## Appendix A — Mocari facts
+
+| Item | Value |
+| --- | --- |
+| Upstream | <https://github.com/Eatgrapes/Mocari>, crates.io `mocari` |
+| License | MIT, Copyright (c) 2026 Eatgrapes |
+| Vendored baseline | 0.4.0, published 2026-07-13 |
+| Baseline git SHA | `0a5f39647c9ea8c299d6c284d5f26e824bf76716` |
+| Baseline crate SHA-256 | `bbcaf6c7d9f1c750fd4f4d591912dc512f993ea7dc555afa4080d3767ee14173` |
+| Newer upstream releases | 0.4.1 (2026-11-13, `29a4792…`), 0.4.2 (2026-12-05, `7146a33…`) |
+| Dependency contract | edition 2024, `wgpu` 30.0.0, optional `wgpu` feature |
+| Integration point | root `Cargo.toml` `[patch.crates-io]` → `third_party/mocari` |
+| Pinned archive | `third_party/mocari/upstream/mocari-0.4.0.crate` (checksum above) |
+| Patch set | `third_party/mocari/patches/series`, six patches |
+
+Upstream publishes no CHANGELOG, so release notes are derived from crate
+diffs; record what was reviewed in `UPSTREAM.md` rather than trusting memory.
+
+## Appendix B — Behavior that must not be silently dropped
+
+| Behavior | Where | Proof |
+| --- | --- | --- |
+| Cubism out-of-range disable semantics: hide mesh/part/deformer when a bound parameter leaves the key range (± tolerance), cascading through parents | `keyform_bindings`, `mesh_build`, `parts`, `deformers`, `runtime` | `keyform_bindings::tests` (single/multi-key boundaries, snap epsilon, empty band), `parts::tests::out_of_range_part_hides_its_drawables`, per-drawable differential |
+| Negative drawable-mask placeholders (`-1` = no mask) are dropped rather than rejected | `moc3/drawable.rs` | `tests/moc3_art_meshes.rs`, `docs/postmortem/2026-08-01-invalid-mask-drawable-index.md` |
+| Incremental mesh update equals a full rebuild | `runtime`, `dependency`, `mesh_build`, `glues` | `tests/incremental_update.rs` (`L2D_TEST_MODEL`) |
+| Two-pass rendering: mask pass before model pass, clipping and draw order preserved | `crates/mocari_host/src/render/`, Mocari clipping | `docs/ARCHITECTURE.md` rendering invariants |
+| No bundled model assets; no extraction | vendor crate and app | `AGENTS.md`, `scripts/check-public-tree.sh` |
+
+An upgrade that changes any row here without a matching test change is a
+release blocker, not a review comment.
+
+## Appendix C — Templates
+
+**Patch header**
+
+```text
+[mocari] <one-line summary>
+
+Problem: <observable behavior and why it is wrong>
+Change:  <what the patch does, file by file>
+Why here: <why this cannot live in crates/mocari_host or upstream today>
+Tests:   <test names; note asset-gated ones>
+Upstream: <local-only | upstream-issue <url> | upstream-pr <url> | upstream-merged>
+Refs:    <postmortem or issue links>
+```
+
+**`UPSTREAM.md` ledger row**
+
+```text
+| <patch or change id> | <files> | <behavior> | <test> | <upstream status> |
+```
+
+**Upgrade pull request checklist**
+
+```text
+[ ] Rehearsal recorded: conflicting files, hunk count, decision
+[ ] Every local patch re-verified (V4); list any that upstream absorbed
+[ ] VENDOR.lock regenerated, header baseline/SHA/checksum updated
+[ ] UPSTREAM.md updated (baseline, date, rationale, patch status)
+[ ] Automatic gates green; manual GPU and model checks recorded below
+[ ] Tag <version>+mocari.<baseline> created; rollback commit identified
+```

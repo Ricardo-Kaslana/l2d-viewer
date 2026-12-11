@@ -221,4 +221,19 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn out_of_range_part_hides_its_drawables() {
+        let bindings = Moc3KeyformBindings::from_single_binding(&[1.0], 0.25);
+        let parts =
+            Moc3Parts::from_parts(vec![-1], vec![0], vec![0], vec![1], vec![0.0], vec![1.0]);
+
+        assert_eq!(parts.out_of_range(0, &bindings, &[1.0]), Some(false));
+        assert_eq!(parts.interpolate_opacity(0, &bindings, &[1.0]), Some(1.0));
+
+        // Parameter outside the key range plus tolerance: the part is disabled
+        // and contributes zero opacity to every drawable it owns.
+        assert_eq!(parts.out_of_range(0, &bindings, &[1.25]), Some(true));
+        assert_eq!(parts.interpolate_opacity(0, &bindings, &[1.25]), Some(0.0));
+    }
 }

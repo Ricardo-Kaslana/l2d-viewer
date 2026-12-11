@@ -39,4 +39,5 @@ android_logger = "0.13"
 raw-window-handle = "0.6"
 
 [dev-dependencies]
+sha2 = "0.10"
 winit = { workspace = true }

@@ -46,7 +46,33 @@ pub(super) struct Moc3KeyformSlot {
 /// paths call [`Moc3KeyformBindings::keyform_slots`] hundreds of times.
 pub(super) type Moc3KeyformSlots = SmallBuf<Moc3KeyformSlot, 8>;
 
+/// Key-range tolerance derived from the MOC3 parameter metadata:
+/// `10^-decimal_places`, as the reference runtime compares it.
+fn snap_epsilon(decimal_places: i32) -> f32 {
+    0.1f32.powi(decimal_places)
+}
+
 impl Moc3KeyformBindings {
+    /// Test-only constructor: one parameter driven by one binding whose key
+    /// list is `keys`, with `epsilon` as the parameter's snap tolerance.
+    #[cfg(test)]
+    pub(crate) fn from_single_binding(keys: &[f32], epsilon: f32) -> Self {
+        let keys_count = i32::try_from(keys.len()).expect("key count fits in i32");
+        Self {
+            parameter_min_values: vec![0.0],
+            parameter_max_values: vec![1.0],
+            parameter_default_values: vec![keys.first().copied().unwrap_or(0.0)],
+            parameter_snap_eps: vec![epsilon],
+            binding_parameter_indices: vec![0],
+            keyform_binding_indices: vec![0],
+            band_begin_indices: vec![0],
+            band_counts: vec![1],
+            keys_begin_indices: vec![0],
+            keys_counts: vec![keys_count],
+            key_values: keys.to_vec(),
+        }
+    }
+
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let header = Moc3Header::parse(bytes)?;
         let offsets = Moc3SectionOffsets::parse(bytes)?;
@@ -79,7 +105,7 @@ impl Moc3KeyformBindings {
                 endianness,
             )?
             .into_iter()
-            .map(|dp| 0.1f32.powi(dp))
+            .map(snap_epsilon)
             .collect(),
             parameter_min_values: read_f32_section(
                 bytes,
@@ -409,5 +435,54 @@ mod tests {
                 "binding maps to out-of-range parameter {parameter} (count {parameter_count})"
             );
         }
+    }
+
+    #[test]
+    fn snap_epsilon_matches_parameter_decimal_places() {
+        assert_eq!(snap_epsilon(0), 1.0);
+        assert!((snap_epsilon(1) - 0.1).abs() < 1e-6);
+        assert!((snap_epsilon(2) - 0.01).abs() < 1e-6);
+        assert!((snap_epsilon(3) - 0.001).abs() < 1e-6);
+        assert!((snap_epsilon(4) - 0.0001).abs() < 1e-8);
+    }
+
+    #[test]
+    fn single_key_binding_disables_outside_snap_tolerance() {
+        // Reference runtime: a one-key binding is inclusive at both ends,
+        // expanded by the parameter's snap epsilon.
+        let bindings = Moc3KeyformBindings::from_single_binding(&[1.0], 0.25);
+
+        assert_eq!(bindings.band_out_of_range(0, &[1.0]), Some(false));
+        assert_eq!(bindings.band_out_of_range(0, &[0.7501]), Some(false));
+        assert_eq!(bindings.band_out_of_range(0, &[1.2499]), Some(false));
+
+        assert_eq!(bindings.band_out_of_range(0, &[0.75]), Some(true));
+        assert_eq!(bindings.band_out_of_range(0, &[1.25]), Some(true));
+        assert_eq!(bindings.band_out_of_range(0, &[0.0]), Some(true));
+    }
+
+    #[test]
+    fn multi_key_binding_keeps_reference_boundary_asymmetry() {
+        // The reference runtime uses a strict lower bound (`<`) but an
+        // inclusive upper bound (`>=`). "Symmetrizing" these comparisons
+        // changes which multi-variant parts are visible; see
+        // docs/postmortem/2026-07-30-multi-variant-parts-visible.md.
+        let bindings = Moc3KeyformBindings::from_single_binding(&[0.5, 1.0, 1.5], 0.25);
+
+        assert_eq!(bindings.band_out_of_range(0, &[0.25]), Some(false));
+        assert_eq!(bindings.band_out_of_range(0, &[0.2499]), Some(true));
+        assert_eq!(bindings.band_out_of_range(0, &[1.0]), Some(false));
+        assert_eq!(bindings.band_out_of_range(0, &[1.7499]), Some(false));
+        assert_eq!(bindings.band_out_of_range(0, &[1.75]), Some(true));
+    }
+
+    #[test]
+    fn empty_or_unbound_band_is_never_out_of_range() {
+        let empty = Moc3KeyformBindings::from_single_binding(&[], 0.25);
+        assert_eq!(empty.band_out_of_range(0, &[99.0]), Some(false));
+        // Negative bands mean "no binding" for the reference runtime.
+        assert_eq!(empty.band_out_of_range(-1, &[99.0]), Some(false));
+        // A band index past the band table cannot be evaluated.
+        assert_eq!(empty.band_out_of_range(7, &[99.0]), None);
     }
 }

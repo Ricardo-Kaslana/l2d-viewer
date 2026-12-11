@@ -1,0 +1,105 @@
+[mocari] Exporter mask tolerance: drop negative mask placeholders
+
+Problem: some exporters write -1 in a drawable mask list to mean "no mask".
+Clipping treats each entry as a drawable index, so the model fails to load with
+`invalid mask drawable index -1`.
+Change: filter negative entries while building the drawable mesh; a drawable
+left with no masks renders unmasked, matching the authoring intent.
+Tests: tests/moc3_art_meshes.rs
+       drops_negative_mask_indices_from_drawable_mesh,
+       drops_all_negative_masks_leaving_drawable_unmasked
+Upstream: local-only
+Refs: docs/postmortem/2026-08-01-invalid-mask-drawable-index.md
+
+diff --git a/src/moc3/drawable.rs b/src/moc3/drawable.rs
+index 82fa26d34073386a337d8736c4227f0a2773971f..ade38ba4af6c12e9816e6941aaa0f56ef6a9a97a 100644
+--- a/src/moc3/drawable.rs
++++ b/src/moc3/drawable.rs
+@@ -238,6 +238,18 @@ pub fn build_moc3_drawable_mesh(
+         indices.push(position_index);
+     }
+ 
++    // Some exported models write a `-1` entry into a drawable's mask list as a
++    // "no mask" placeholder. Clipping treats mask entries as drawable indices,
++    // so `-1` surfaces as `invalid mask drawable index -1` at load time. Drop
++    // negative entries; a drawable left with no masks renders unmasked, which
++    // matches the authoring intent.
++    let masks = art_meshes
++        .art_mesh_masks(art_mesh_index)?
++        .iter()
++        .copied()
++        .filter(|&drawable_index| drawable_index >= 0)
++        .collect::<Vec<i32>>();
++
+     Some(Moc3DrawableMesh::from_parts_with_render_order(
+         mesh.texture_index(),
+         mesh.drawable_flags(),
+@@ -246,7 +258,7 @@ pub fn build_moc3_drawable_mesh(
+         art_meshes.art_mesh_render_order(art_mesh_index)?,
+         vertices,
+         indices,
+-        art_meshes.art_mesh_masks(art_mesh_index)?.to_vec(),
++        masks,
+     ))
+ }
+ 
+diff --git a/tests/moc3_art_meshes.rs b/tests/moc3_art_meshes.rs
+index 19ac9daf9a14df5bbaba424b7ca71aefecfc11dc..b78602b63d40729bdddcd602dae02c51d32cbb2a 100644
+--- a/tests/moc3_art_meshes.rs
++++ b/tests/moc3_art_meshes.rs
+@@ -272,6 +272,55 @@ mod moc3_drawable_mesh {
+         assert_eq!(mesh.vertices()[2].uv(), [1.0, 1.0]);
+     }
+ 
++    #[test]
++    fn drops_negative_mask_indices_from_drawable_mesh() {
++        let art_meshes = Moc3ArtMeshes::from_parts(
++            vec![Moc3ArtMeshInfo::new(0, 0, 3, 0, 0, 2, 0, 2)],
++            vec![0.0, 0.0, 1.0, 1.0],
++            vec![0, 1, 0],
++            vec![-1, 0],
++        )
++        .unwrap();
++        let keyforms = Moc3ArtMeshKeyforms::from_parts(
++            vec![0],
++            vec![1],
++            vec![2],
++            vec![Moc3ArtMeshKeyformInfo::new(1.0, 0.0, 0)],
++            vec![0.0, 0.0, 1.0, 1.0],
++        )
++        .unwrap();
++
++        let mesh = build_moc3_drawable_mesh(&art_meshes, &keyforms, 0, 0).unwrap();
++
++        // The `-1` "no mask" placeholder must not reach the clipping pipeline
++        // (it would surface as `invalid mask drawable index -1` at load time);
++        // valid mask indices are preserved.
++        assert_eq!(mesh.masks(), &[0]);
++    }
++
++    #[test]
++    fn drops_all_negative_masks_leaving_drawable_unmasked() {
++        let art_meshes = Moc3ArtMeshes::from_parts(
++            vec![Moc3ArtMeshInfo::new(0, 0, 3, 0, 0, 2, 0, 1)],
++            vec![0.0, 0.0, 1.0, 1.0],
++            vec![0, 1, 0],
++            vec![-1],
++        )
++        .unwrap();
++        let keyforms = Moc3ArtMeshKeyforms::from_parts(
++            vec![0],
++            vec![1],
++            vec![2],
++            vec![Moc3ArtMeshKeyformInfo::new(1.0, 0.0, 0)],
++            vec![0.0, 0.0, 1.0, 1.0],
++        )
++        .unwrap();
++
++        let mesh = build_moc3_drawable_mesh(&art_meshes, &keyforms, 0, 0).unwrap();
++
++        assert!(mesh.masks().is_empty());
++    }
++
+     #[test]
+     fn resolves_drawable_blend_mode_from_core_flags() {
+         assert_eq!(

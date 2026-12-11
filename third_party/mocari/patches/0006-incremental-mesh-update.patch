@@ -1,0 +1,859 @@
+[mocari] Incremental mesh update
+
+Problem: every frame rebuilt all drawable meshes, re-applied every glue, and
+re-sorted draw-order groups even when no parameter had changed.
+Change: build a parameter -> drawable/glue/part dependency map at load time,
+track dirty parameters and part opacities, and recompute only affected
+drawables and glues; expose invalidate_incremental_state() so tests can prove
+the result equals a full rebuild.
+Tests: tests/incremental_update.rs (requires L2D_TEST_MODEL)
+Upstream: local-only
+
+diff --git a/src/moc3/deformers.rs b/src/moc3/deformers.rs
+index 51da2b1817163c89733dda6394a340937384a8e5..eb3933d1ec4a5cab354cea46789d28f0fa6752f3 100644
+--- a/src/moc3/deformers.rs
++++ b/src/moc3/deformers.rs
+@@ -326,6 +326,33 @@ impl Moc3Deformers {
+         Ok(deformers)
+     }
+ 
++    pub(super) fn deformer_count(&self) -> usize {
++        self.deformer_kinds.len()
++    }
++
++    pub(super) fn parent_deformer_index(&self, index: usize) -> Option<i32> {
++        self.parent_deformer_indices.get(index).copied()
++    }
++
++    /// Returns the keyform binding band driving a deformer, if any.
++    pub(super) fn deformer_keyform_binding_band_index(&self, index: usize) -> Option<i32> {
++        let specific = usize::try_from(*self.specific_indices.get(index)?).ok()?;
++        match self.deformer_kinds.get(index)? {
++            Moc3DeformerKind::Warp => self
++                .warp_keyform_binding_band_indices
++                .get(specific)
++                .copied(),
++            Moc3DeformerKind::Rotation => self
++                .rotation_keyform_binding_band_indices
++                .get(specific)
++                .copied(),
++        }
++    }
++
++    /// Deformer indices in parent-before-child order.
++    pub(super) fn depth_order(&self) -> &[usize] {
++        &self.depth_order
++    }
+ 
+     pub(super) fn compose(
+         &self,
+diff --git a/src/moc3/dependency.rs b/src/moc3/dependency.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e78e197e5e98a94f72056bd53416cbc8327526b8
+--- /dev/null
++++ b/src/moc3/dependency.rs
+@@ -0,0 +1,166 @@
++//! Parameter dependency map for dirty-flag incremental mesh updates.
++//!
++//! Built once when a [`crate::runtime::ModelRuntime`] is constructed. Each
++//! drawable and glue gets a bitset of the parameter indices that can affect it
++//! (its own keyform band plus, for drawables, every band on the parent
++//! deformer chain), so per-frame updates can skip entities whose bound
++//! parameters did not change.
++
++use super::{Moc3ArtMeshes, Moc3Deformers, Moc3Glues, Moc3KeyformBindings, Moc3Parts};
++
++#[derive(Debug, Clone, Default)]
++pub(crate) struct Moc3DependencyMap {
++    words: usize,
++    drawable_masks: Vec<u64>,
++    glue_masks: Vec<u64>,
++    /// Drawable index pair per glue; validated against the drawable count.
++    glue_pairs: Vec<(usize, usize)>,
++    /// Union of all part keyform bands; gates the group render order pass.
++    parts_mask: Vec<u64>,
++    /// Set when glue metadata is invalid; forces the full update path.
++    always_full: bool,
++}
++
++impl Moc3DependencyMap {
++    pub(crate) fn build(
++        parameter_count: usize,
++        art_meshes: &Moc3ArtMeshes,
++        deformers: &Moc3Deformers,
++        bindings: &Moc3KeyformBindings,
++        glues: &Moc3Glues,
++        parts: &Moc3Parts,
++    ) -> Self {
++        let words = parameter_count.div_ceil(64).max(1);
++        let drawable_count = art_meshes.meshes().len();
++
++        // Cumulative masks per deformer: own band plus the parent chain.
++        // `depth_order` guarantees parents are processed before children.
++        let deformer_count = deformers.deformer_count();
++        let mut deformer_masks = vec![0u64; deformer_count * words];
++        for &index in deformers.depth_order() {
++            if let Some(band) = deformers.deformer_keyform_binding_band_index(index) {
++                bindings.for_each_band_parameter_index(band, |parameter_index| {
++                    set_bit(
++                        &mut deformer_masks[index * words..(index + 1) * words],
++                        parameter_index,
++                    );
++                });
++            }
++            let parent = deformers
++                .parent_deformer_index(index)
++                .and_then(|p| usize::try_from(p).ok());
++            if let Some(parent) = parent.filter(|&p| p < deformer_count) {
++                for word in 0..words {
++                    let parent_word = deformer_masks[parent * words + word];
++                    deformer_masks[index * words + word] |= parent_word;
++                }
++            }
++        }
++
++        let mut drawable_masks = vec![0u64; drawable_count * words];
++        for drawable in 0..drawable_count {
++            if let Some(band) = art_meshes.art_mesh_keyform_binding_band_index(drawable) {
++                bindings.for_each_band_parameter_index(band, |parameter_index| {
++                    set_bit(
++                        &mut drawable_masks[drawable * words..(drawable + 1) * words],
++                        parameter_index,
++                    );
++                });
++            }
++            let parent = art_meshes
++                .art_mesh_parent_deformer_index(drawable)
++                .and_then(|p| usize::try_from(p).ok());
++            if let Some(parent) = parent.filter(|&p| p < deformer_count) {
++                for word in 0..words {
++                    let parent_word = deformer_masks[parent * words + word];
++                    drawable_masks[drawable * words + word] |= parent_word;
++                }
++            }
++        }
++
++        let mut always_full = false;
++        let glue_count = glues.len();
++        let mut glue_masks = vec![0u64; glue_count * words];
++        let mut glue_pairs = Vec::with_capacity(glue_count);
++        for glue in 0..glue_count {
++            if let Some(band) = glues.binding_band_index(glue) {
++                bindings.for_each_band_parameter_index(band, |parameter_index| {
++                    set_bit(
++                        &mut glue_masks[glue * words..(glue + 1) * words],
++                        parameter_index,
++                    );
++                });
++            }
++            match glues.art_mesh_pair(glue) {
++                Some((a, b)) if a < drawable_count && b < drawable_count => {
++                    glue_pairs.push((a, b));
++                }
++                _ => {
++                    // Such a model cannot pass the initial update in
++                    // `ModelRuntime::new`, but stay defensive: never take the
++                    // incremental path with unusable glue metadata.
++                    always_full = true;
++                    glue_pairs.push((0, 0));
++                }
++            }
++        }
++
++        let mut parts_mask = vec![0u64; words];
++        for part in 0..parts.part_count() {
++            if let Some(band) = parts.keyform_binding_band_index(part) {
++                bindings.for_each_band_parameter_index(band, |parameter_index| {
++                    set_bit(&mut parts_mask, parameter_index);
++                });
++            }
++        }
++
++        Self {
++            words,
++            drawable_masks,
++            glue_masks,
++            glue_pairs,
++            parts_mask,
++            always_full,
++        }
++    }
++
++    pub(crate) fn words(&self) -> usize {
++        self.words
++    }
++
++    pub(crate) fn always_full(&self) -> bool {
++        self.always_full
++    }
++
++    pub(crate) fn drawable_depends_on(&self, drawable: usize, dirty_params: &[u64]) -> bool {
++        intersects(
++            &self.drawable_masks[drawable * self.words..(drawable + 1) * self.words],
++            dirty_params,
++        )
++    }
++
++    pub(crate) fn glue_depends_on(&self, glue: usize, dirty_params: &[u64]) -> bool {
++        intersects(
++            &self.glue_masks[glue * self.words..(glue + 1) * self.words],
++            dirty_params,
++        )
++    }
++
++    pub(crate) fn glue_pair(&self, glue: usize) -> (usize, usize) {
++        self.glue_pairs[glue]
++    }
++
++    pub(crate) fn parts_depend_on(&self, dirty_params: &[u64]) -> bool {
++        intersects(&self.parts_mask, dirty_params)
++    }
++}
++
++fn set_bit(mask: &mut [u64], bit: usize) {
++    if let Some(word) = mask.get_mut(bit / 64) {
++        *word |= 1u64 << (bit % 64);
++    }
++}
++
++fn intersects(mask: &[u64], dirty: &[u64]) -> bool {
++    mask.iter().zip(dirty).any(|(m, d)| m & d != 0)
++}
+diff --git a/src/moc3/glues.rs b/src/moc3/glues.rs
+index dc3c9511dd8c3eb16142c77f901f08b40125296e..7d41c761b73a00397e6f288d61ec684b4b54dbc2 100644
+--- a/src/moc3/glues.rs
++++ b/src/moc3/glues.rs
+@@ -187,13 +187,40 @@ impl Moc3Glues {
+         self.binding_indices.is_empty()
+     }
+ 
++    /// Returns the keyform binding band driving a glue's intensity.
++    pub(super) fn binding_band_index(&self, index: usize) -> Option<i32> {
++        self.binding_indices.get(index).copied()
++    }
++
++    /// Returns the pair of drawable indices affected by a glue.
++    pub(super) fn art_mesh_pair(&self, index: usize) -> Option<(usize, usize)> {
++        let mesh_a = usize::try_from(*self.art_mesh_indices_a.get(index)?).ok()?;
++        let mesh_b = usize::try_from(*self.art_mesh_indices_b.get(index)?).ok()?;
++        Some((mesh_a, mesh_b))
++    }
++
+     pub(crate) fn apply(
+         &self,
+         meshes: &mut [Moc3DrawableMesh],
+         bindings: &Moc3KeyformBindings,
+         parameter_values: &[f32],
++    ) -> Option<()> {
++        self.apply_filtered(meshes, bindings, parameter_values, None)
++    }
++
++    /// Applies glues whose index is marked in `dirty`, or all glues when
++    /// `dirty` is `None`.
++    pub(crate) fn apply_filtered(
++        &self,
++        meshes: &mut [Moc3DrawableMesh],
++        bindings: &Moc3KeyformBindings,
++        parameter_values: &[f32],
++        dirty: Option<&[bool]>,
+     ) -> Option<()> {
+         for index in 0..self.len() {
++            if dirty.is_some_and(|dirty| !dirty.get(index).copied().unwrap_or(true)) {
++                continue;
++            }
+             let info_count = usize::try_from(*self.info_counts.get(index)?).ok()?;
+             if info_count == 0 {
+                 continue;
+diff --git a/src/moc3/keyform_bindings.rs b/src/moc3/keyform_bindings.rs
+index 22712183dae3c1f9003e6bbeea01608d224bddbd..39538899ddfca0f2e54bd275b1133288c71eeb16 100644
+--- a/src/moc3/keyform_bindings.rs
++++ b/src/moc3/keyform_bindings.rs
+@@ -265,6 +265,23 @@ impl Moc3KeyformBindings {
+         in_range.then_some(slots)
+     }
+ 
++    /// Calls `f` with every parameter index bound to `band_index`.
++    ///
++    /// Used to build the dirty-tracking dependency map. Negative bands and
++    /// invalid metadata contribute no parameter dependencies.
++    pub(super) fn for_each_band_parameter_index(&self, band_index: i32, mut f: impl FnMut(usize)) {
++        let Some(bindings) = self.band_keyform_bindings(band_index) else {
++            return;
++        };
++        for &binding_index in bindings {
++            let Ok(binding_index) = usize::try_from(binding_index) else {
++                continue;
++            };
++            if let Some(&parameter_index) = self.binding_parameter_indices.get(binding_index) {
++                f(parameter_index);
++            }
++        }
++    }
+ 
+     fn band_keyform_bindings(&self, band_index: i32) -> Option<&[i32]> {
+         let band_index = usize::try_from(band_index).ok()?;
+diff --git a/src/moc3/mesh_build.rs b/src/moc3/mesh_build.rs
+index 0d755b791e4277893e3838b2944eac149c6d643d..7370fbd69652774f0c2d803f485a73c62be5f0ed 100644
+--- a/src/moc3/mesh_build.rs
++++ b/src/moc3/mesh_build.rs
+@@ -120,6 +120,12 @@ pub fn build_moc3_drawable_meshes_with_parameters_offscreen_and_part_opacities(
+     Some(meshes)
+ }
+ 
++/// Updates drawable meshes in place from the current parameters.
++///
++/// When `dirty` is `Some`, only drawables whose flag is set are recomputed;
++/// skipped drawables keep their previous frame values (still valid because
++/// none of their inputs changed). `effect_source_drawable_indices` is the
++/// cached result of `Moc3OffscreenInfo::effect_source_drawable_indices`.
+ #[allow(clippy::too_many_arguments)]
+ pub(crate) fn update_moc3_drawable_meshes_with_parameters_offscreen_and_part_opacities(
+     meshes: &mut [Moc3DrawableMesh],
+@@ -128,17 +134,23 @@ pub(crate) fn update_moc3_drawable_meshes_with_parameters_offscreen_and_part_opa
+     art_mesh_keyforms: &Moc3ArtMeshKeyforms,
+     deformers: &Moc3Deformers,
+     bindings: &Moc3KeyformBindings,
+-    ids: &Moc3Ids,
+-    offscreen: &Moc3OffscreenInfo,
++    effect_source_drawable_indices: &[usize],
+     parameter_values: &[f32],
+     drawable_part_opacities: &[f32],
++    dirty: Option<&[bool]>,
+ ) -> Option<()> {
+     if meshes.len() != art_meshes.meshes().len() {
+         return None;
+     }
++    if drawable_part_opacities.len() > meshes.len() {
++        return None;
++    }
+ 
+     let composed = deformers.compose(bindings, parameter_values)?;
+     for (art_mesh_index, mesh) in meshes.iter_mut().enumerate() {
++        if dirty.is_some_and(|dirty| !dirty.get(art_mesh_index).copied().unwrap_or(true)) {
++            continue;
++        }
+         update_moc3_drawable_mesh_for_pose(
+             mesh,
+             scratch,
+@@ -149,14 +161,12 @@ pub(crate) fn update_moc3_drawable_meshes_with_parameters_offscreen_and_part_opa
+             parameter_values,
+             art_mesh_index,
+         )?;
++        if let Some(part_opacity) = drawable_part_opacities.get(art_mesh_index) {
++            mesh.set_opacity(mesh.opacity() * part_opacity);
++        }
+     }
+ 
+-    for (drawable_index, part_opacity) in drawable_part_opacities.iter().copied().enumerate() {
+-        let mesh = meshes.get_mut(drawable_index)?;
+-        mesh.set_opacity(mesh.opacity() * part_opacity);
+-    }
+-
+-    for drawable_index in offscreen.effect_source_drawable_indices(ids) {
++    for &drawable_index in effect_source_drawable_indices {
+         meshes.get_mut(drawable_index)?.set_opacity(0.0);
+     }
+ 
+diff --git a/src/moc3/mod.rs b/src/moc3/mod.rs
+index 82151f01a712d9645ab9d63985fe177a7b829422..e14d57699363486b771948b3f2683ded0bebb21f 100644
+--- a/src/moc3/mod.rs
++++ b/src/moc3/mod.rs
+@@ -11,6 +11,7 @@ mod canvas;
+ mod compose;
+ mod counts;
+ mod deformers;
++mod dependency;
+ mod draw_order_groups;
+ mod drawable;
+ mod glues;
+@@ -28,6 +29,7 @@ pub use art_meshes::{Moc3ArtMeshInfo, Moc3ArtMeshes};
+ pub use canvas::Moc3CanvasInfo;
+ pub use counts::Moc3CountInfo;
+ pub use deformers::Moc3Deformers;
++pub(crate) use dependency::Moc3DependencyMap;
+ pub use draw_order_groups::Moc3DrawOrderGroups;
+ pub use drawable::{
+     Moc3DrawableBlendMode, Moc3DrawableMesh, Moc3DrawableVertex, build_moc3_drawable_mesh,
+diff --git a/src/runtime.rs b/src/runtime.rs
+index 4279b25a702e56c976ea84f4c2117d91ed3e6e3f..18ce74ff57f46bec7f129281659d210043e8c226 100644
+--- a/src/runtime.rs
++++ b/src/runtime.rs
+@@ -11,9 +11,9 @@ use crate::{
+     core::{PhysicsOptions, PhysicsRuntime, clamp_parameter_value, draw_order_from_raw},
+     json::{Model3, Physics3, Pose3, copy_pose_link_opacities, update_pose_group_opacities},
+     moc3::{
+-        Moc3ArtMeshKeyforms, Moc3ArtMeshes, Moc3CanvasInfo, Moc3Deformers, Moc3DrawOrderGroups,
+-        Moc3DrawableMesh, Moc3Glues, Moc3Ids, Moc3KeyformBindings, Moc3MeshUpdateScratch,
+-        Moc3OffscreenInfo, Moc3Parts,
++        Moc3ArtMeshKeyforms, Moc3ArtMeshes, Moc3CanvasInfo, Moc3Deformers, Moc3DependencyMap,
++        Moc3DrawOrderGroups, Moc3DrawableMesh, Moc3Glues, Moc3Ids, Moc3KeyformBindings,
++        Moc3MeshUpdateScratch, Moc3OffscreenInfo, Moc3Parts,
+         build_moc3_drawable_meshes_with_parameters_offscreen_and_part_opacities,
+         update_moc3_drawable_meshes_with_parameters_offscreen_and_part_opacities,
+     },
+@@ -137,6 +137,16 @@ pub struct ModelRuntime {
+     pose_opacities: Vec<f32>,
+     meshes: Vec<Moc3DrawableMesh>,
+     mesh_update_scratch: Moc3MeshUpdateScratch,
++    dependency: Moc3DependencyMap,
++    effect_source_indices: Vec<usize>,
++    /// Snapshots of the inputs used by the last successful mesh update; empty
++    /// snapshots force a full re-evaluation.
++    prev_parameter_values: Vec<f32>,
++    prev_drawable_part_opacities: Vec<f32>,
++    drawable_part_opacity_scratch: Vec<f32>,
++    dirty_param_words: Vec<u64>,
++    drawable_dirty: Vec<bool>,
++    glue_dirty: Vec<bool>,
+ }
+ 
+ impl ModelRuntime {
+@@ -176,6 +186,16 @@ impl ModelRuntime {
+             .unwrap_or_default();
+         let pose_opacities = initial_pose_opacities(&pose_groups, part_count);
+ 
++        let dependency = Moc3DependencyMap::build(
++            parameter_values.len(),
++            &art_meshes,
++            &deformers,
++            &bindings,
++            &glues,
++            &parts,
++        );
++        let effect_source_indices = offscreen.effect_source_drawable_indices(&ids);
++
+         let mut runtime = Self {
+             model,
+             canvas,
+@@ -201,6 +221,14 @@ impl ModelRuntime {
+             pose_opacities,
+             meshes: Vec::new(),
+             mesh_update_scratch: Moc3MeshUpdateScratch::default(),
++            dependency,
++            effect_source_indices,
++            prev_parameter_values: Vec::new(),
++            prev_drawable_part_opacities: Vec::new(),
++            drawable_part_opacity_scratch: Vec::new(),
++            dirty_param_words: Vec::new(),
++            drawable_dirty: Vec::new(),
++            glue_dirty: Vec::new(),
+         };
+         runtime.update_meshes()?;
+         Some(runtime)
+@@ -657,16 +685,15 @@ impl ModelRuntime {
+         }
+     }
+ 
+-    fn drawable_part_opacities(&self) -> Vec<f32> {
+-        (0..self.art_meshes.meshes().len())
+-            .map(|drawable_index| {
+-                self.offscreen
+-                    .drawable_parent_part_index(drawable_index)
+-                    .and_then(|p| usize::try_from(p).ok())
+-                    .and_then(|part_index| self.part_opacities.get(part_index).copied())
+-                    .unwrap_or(1.0)
+-            })
+-            .collect()
++    fn fill_drawable_part_opacities(&self, out: &mut Vec<f32>) {
++        out.clear();
++        out.extend((0..self.art_meshes.meshes().len()).map(|drawable_index| {
++            self.offscreen
++                .drawable_parent_part_index(drawable_index)
++                .and_then(|p| usize::try_from(p).ok())
++                .and_then(|part_index| self.part_opacities.get(part_index).copied())
++                .unwrap_or(1.0)
++        }));
+     }
+ 
+     /// Rebuilds drawable meshes from the current runtime state.
+@@ -674,11 +701,166 @@ impl ModelRuntime {
+     /// Call this after changing parameters, applying motion or expression
+     /// players, changing part opacities, or advancing pose state. Returns `None`
+     /// when the model data cannot produce a valid mesh update.
++    ///
++    /// Internally only drawables whose bound parameters or part opacities
++    /// changed since the last successful update are recomputed; the result is
++    /// identical to a full re-evaluation.
+     pub fn update_meshes(&mut self) -> Option<()> {
++        let result = self.update_meshes_inner();
++        if result.is_none() {
++            // A failed update may leave meshes partially written; force a
++            // full re-evaluation on the next call.
++            self.invalidate_incremental_state();
++        }
++        result
++    }
++
++    /// Discards incremental-update snapshots so the next
++    /// [`update_meshes`](Self::update_meshes) call re-evaluates every
++    /// drawable, glue, and render order. Intended for tests that compare
++    /// incremental updates against full updates.
++    #[doc(hidden)]
++    pub fn invalidate_incremental_state(&mut self) {
++        self.prev_parameter_values.clear();
++        self.prev_drawable_part_opacities.clear();
++    }
++
++    fn update_meshes_inner(&mut self) -> Option<()> {
+         self.update_part_opacities();
+-        let drawable_part_opacities = self.drawable_part_opacities();
+-        self.rebuild_or_update_meshes(&drawable_part_opacities)?;
+-        self.apply_mesh_post_processing()
++        let mut part_opacities = std::mem::take(&mut self.drawable_part_opacity_scratch);
++        self.fill_drawable_part_opacities(&mut part_opacities);
++
++        let full = self.dependency.always_full()
++            || self.meshes.len() != self.art_meshes.meshes().len()
++            || self.prev_parameter_values.len() != self.parameter_values.len()
++            || self.prev_drawable_part_opacities.len() != part_opacities.len();
++
++        let result = if full {
++            self.update_meshes_full(&part_opacities)
++        } else {
++            self.update_meshes_incremental(&part_opacities)
++        };
++        if result.is_some() {
++            self.prev_parameter_values.clear();
++            self.prev_parameter_values
++                .extend_from_slice(&self.parameter_values);
++            self.prev_drawable_part_opacities.clear();
++            self.prev_drawable_part_opacities
++                .extend_from_slice(&part_opacities);
++        }
++        self.drawable_part_opacity_scratch = part_opacities;
++        result
++    }
++
++    fn update_meshes_full(&mut self, drawable_part_opacities: &[f32]) -> Option<()> {
++        self.rebuild_or_update_meshes(drawable_part_opacities)?;
++        self.glues
++            .apply(&mut self.meshes, &self.bindings, &self.parameter_values)?;
++        self.apply_group_render_orders();
++        Some(())
++    }
++
++    fn update_meshes_incremental(&mut self, drawable_part_opacities: &[f32]) -> Option<()> {
++        let words = self.dependency.words();
++        self.dirty_param_words.clear();
++        self.dirty_param_words.resize(words, 0);
++        let mut any_param_dirty = false;
++        for (index, (new, old)) in self
++            .parameter_values
++            .iter()
++            .zip(&self.prev_parameter_values)
++            .enumerate()
++        {
++            if new.to_bits() != old.to_bits() {
++                self.dirty_param_words[index / 64] |= 1u64 << (index % 64);
++                any_param_dirty = true;
++            }
++        }
++
++        let drawable_count = self.meshes.len();
++        self.drawable_dirty.clear();
++        self.drawable_dirty.resize(drawable_count, false);
++        let mut any_drawable_dirty = false;
++        for (index, (current, previous)) in drawable_part_opacities
++            .iter()
++            .zip(&self.prev_drawable_part_opacities)
++            .enumerate()
++        {
++            let dirty = (any_param_dirty
++                && self
++                    .dependency
++                    .drawable_depends_on(index, &self.dirty_param_words))
++                || current.to_bits() != previous.to_bits();
++            self.drawable_dirty[index] = dirty;
++            any_drawable_dirty |= dirty;
++        }
++
++        let glue_count = self.glues.len();
++        self.glue_dirty.clear();
++        self.glue_dirty.resize(glue_count, false);
++        for glue in 0..glue_count {
++            self.glue_dirty[glue] = any_param_dirty
++                && self
++                    .dependency
++                    .glue_depends_on(glue, &self.dirty_param_words);
++        }
++        // A glue couples a pair of drawables: refreshing either endpoint must
++        // re-apply the glue, and a dirty glue must refresh both endpoints so
++        // it operates on freshly rebuilt vertices. Chained glues require
++        // iterating to a fixpoint.
++        loop {
++            let mut changed = false;
++            for glue in 0..glue_count {
++                let (mesh_a, mesh_b) = self.dependency.glue_pair(glue);
++                if !self.glue_dirty[glue]
++                    && (self.drawable_dirty[mesh_a] || self.drawable_dirty[mesh_b])
++                {
++                    self.glue_dirty[glue] = true;
++                    changed = true;
++                }
++                if self.glue_dirty[glue] {
++                    for mesh in [mesh_a, mesh_b] {
++                        if !self.drawable_dirty[mesh] {
++                            self.drawable_dirty[mesh] = true;
++                            any_drawable_dirty = true;
++                            changed = true;
++                        }
++                    }
++                }
++            }
++            if !changed {
++                break;
++            }
++        }
++
++        let group_pass = self.draw_order_groups.is_some()
++            && (any_drawable_dirty
++                || (any_param_dirty && self.dependency.parts_depend_on(&self.dirty_param_words)));
++
++        if any_drawable_dirty {
++            update_moc3_drawable_meshes_with_parameters_offscreen_and_part_opacities(
++                &mut self.meshes,
++                &mut self.mesh_update_scratch,
++                &self.art_meshes,
++                &self.art_mesh_keyforms,
++                &self.deformers,
++                &self.bindings,
++                &self.effect_source_indices,
++                &self.parameter_values,
++                drawable_part_opacities,
++                Some(&self.drawable_dirty),
++            )?;
++            self.glues.apply_filtered(
++                &mut self.meshes,
++                &self.bindings,
++                &self.parameter_values,
++                Some(&self.glue_dirty),
++            )?;
++        }
++        if group_pass {
++            self.apply_group_render_orders();
++        }
++        Some(())
+     }
+ 
+     fn rebuild_or_update_meshes(&mut self, drawable_part_opacities: &[f32]) -> Option<()> {
+@@ -690,10 +872,10 @@ impl ModelRuntime {
+                 &self.art_mesh_keyforms,
+                 &self.deformers,
+                 &self.bindings,
+-                &self.ids,
+-                &self.offscreen,
++                &self.effect_source_indices,
+                 &self.parameter_values,
+                 drawable_part_opacities,
++                None,
+             )?;
+         } else {
+             self.meshes = build_moc3_drawable_meshes_with_parameters_offscreen_and_part_opacities(
+@@ -710,13 +892,6 @@ impl ModelRuntime {
+         Some(())
+     }
+ 
+-    fn apply_mesh_post_processing(&mut self) -> Option<()> {
+-        self.glues
+-            .apply(&mut self.meshes, &self.bindings, &self.parameter_values)?;
+-        self.apply_group_render_orders();
+-        Some(())
+-    }
+-
+     fn apply_group_render_orders(&mut self) {
+         let Some(groups) = self.draw_order_groups.as_ref() else {
+             return;
+@@ -899,6 +1074,8 @@ mod tests {
+         // Reference runtime semantics: a part's keyform opacity is not applied
+         // to rendering. Parts only hide drawables via user/pose overrides or
+         // when their keyform band is out of range.
+-        assert_eq!(runtime.drawable_part_opacities(), vec![1.0]);
++        let mut opacities = Vec::new();
++        runtime.fill_drawable_part_opacities(&mut opacities);
++        assert_eq!(opacities, vec![1.0]);
+     }
+ }
+diff --git a/tests/incremental_update.rs b/tests/incremental_update.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e0315060fe07b83d48fca781c9342afc870df672
+--- /dev/null
++++ b/tests/incremental_update.rs
+@@ -0,0 +1,178 @@
++//! Ground-truth equivalence test for the dirty-flag incremental mesh update.
++//!
++//! The control runtime invalidates its incremental snapshots before every
++//! update, which forces the full re-evaluation path (the pre-optimization
++//! behavior by construction). The incremental runtime uses the normal path.
++//! Both receive identical mutations; their meshes must match exactly at every
++//! step.
++
++use std::path::{Path, PathBuf};
++
++use mocari::assets::load_model_runtime;
++use mocari::moc3::Moc3CountInfo;
++
++/// Optional local-only model (gitignored `assets/`); complements the
++/// caller-supplied model with different rigging when present.
++const LOCAL_MODEL: &str = concat!(
++    env!("CARGO_MANIFEST_DIR"),
++    "/assets/models/Hiyori/Hiyori.model3.json"
++);
++
++fn test_model_path() -> PathBuf {
++    let path = std::env::var_os("L2D_TEST_MODEL")
++        .map(PathBuf::from)
++        .expect("set L2D_TEST_MODEL to a .model3.json");
++    assert!(
++        path.is_file(),
++        "L2D_TEST_MODEL does not exist: {}",
++        path.display()
++    );
++    path
++}
++
++fn test_moc3_path() -> PathBuf {
++    let model = test_model_path();
++    let bytes = std::fs::read(&model).expect("read L2D_TEST_MODEL");
++    let json: serde_json::Value = serde_json::from_slice(&bytes).expect("parse L2D_TEST_MODEL");
++    let moc = json
++        .get("FileReferences")
++        .and_then(|value| value.get("Moc"))
++        .and_then(|value| value.as_str())
++        .expect("L2D_TEST_MODEL must contain FileReferences.Moc");
++    let path = model.parent().expect("model path has a parent").join(moc);
++    assert!(
++        path.is_file(),
++        "referenced .moc3 not found: {}",
++        path.display()
++    );
++    path
++}
++
++struct Lcg(u64);
++
++impl Lcg {
++    fn next_u32(&mut self) -> u32 {
++        self.0 = self
++            .0
++            .wrapping_mul(6364136223846793005)
++            .wrapping_add(1442695040888963407);
++        (self.0 >> 33) as u32
++    }
++
++    fn next_f32(&mut self) -> f32 {
++        self.next_u32() as f32 / u32::MAX as f32
++    }
++
++    fn next_index(&mut self, len: usize) -> usize {
++        (self.next_u32() as usize) % len.max(1)
++    }
++}
++
++#[test]
++#[ignore = "requires L2D_TEST_MODEL"]
++fn incremental_update_matches_full_update() {
++    run_equivalence(&test_model_path().to_string_lossy());
++}
++
++/// Guard against silent zero coverage: the equivalence run only exercises
++/// the incremental glue fixed-point and draw-order-group re-sort paths if
++/// the supplied model actually contains them.
++#[test]
++#[ignore = "requires L2D_TEST_MODEL"]
++fn provided_model_covers_glue_and_draw_order_group_paths() {
++    let bytes = std::fs::read(test_moc3_path()).unwrap();
++    let counts = Moc3CountInfo::parse(&bytes).unwrap();
++    assert!(
++        counts.glue() > 0,
++        "provided model has no glue: incremental glue path untested"
++    );
++    assert!(
++        counts.draw_order_groups() > 0,
++        "provided model has no draw order groups: re-sort gating untested"
++    );
++}
++
++#[test]
++fn incremental_update_matches_full_update_local_model() {
++    if !Path::new(LOCAL_MODEL).exists() {
++        eprintln!("skipping: {LOCAL_MODEL} not present");
++        return;
++    }
++    run_equivalence(LOCAL_MODEL);
++}
++
++fn run_equivalence(model: &str) {
++    let mut control = load_model_runtime(model).unwrap();
++    let mut incremental = load_model_runtime(model).unwrap();
++    let parameter_count = control.runtime().parameter_ids().len();
++    let part_count = control.runtime().part_ids().len();
++    assert!(parameter_count > 0);
++
++    let mut rng = Lcg(0x5eed_1234_5678_9abc);
++    for step in 0..400 {
++        let mutation = rng.next_u32() % 10;
++        match mutation {
++            // Most steps: set 1-4 parameters, including values clamped at the
++            // range edges (normalized outside 0..=1).
++            0..=5 => {
++                let count = 1 + rng.next_index(4);
++                for _ in 0..count {
++                    let index = rng.next_index(parameter_count);
++                    let normalized = rng.next_f32() * 1.5 - 0.25;
++                    control
++                        .runtime_mut()
++                        .set_parameter_normalized_by_index(index, normalized);
++                    incremental
++                        .runtime_mut()
++                        .set_parameter_normalized_by_index(index, normalized);
++                }
++            }
++            6 => {
++                // No-op step: nothing changed since the last update.
++            }
++            7 => {
++                // Re-set a parameter to a value it may already hold.
++                let index = rng.next_index(parameter_count);
++                control
++                    .runtime_mut()
++                    .set_parameter_normalized_by_index(index, 0.5);
++                incremental
++                    .runtime_mut()
++                    .set_parameter_normalized_by_index(index, 0.5);
++            }
++            8 => {
++                if part_count > 0 {
++                    let index = rng.next_index(part_count);
++                    let opacity = rng.next_f32();
++                    control
++                        .runtime_mut()
++                        .set_part_opacity_by_index(index, opacity);
++                    incremental
++                        .runtime_mut()
++                        .set_part_opacity_by_index(index, opacity);
++                }
++            }
++            _ => {
++                control.runtime_mut().reset_parameters();
++                incremental.runtime_mut().reset_parameters();
++                control.runtime_mut().reset_part_opacities();
++                incremental.runtime_mut().reset_part_opacities();
++            }
++        }
++
++        control.runtime_mut().invalidate_incremental_state();
++        assert_eq!(control.runtime_mut().update_meshes(), Some(()));
++        assert_eq!(incremental.runtime_mut().update_meshes(), Some(()));
++
++        let control_meshes = control.runtime().meshes();
++        let incremental_meshes = incremental.runtime().meshes();
++        assert_eq!(control_meshes.len(), incremental_meshes.len());
++        for (index, (expected, actual)) in control_meshes.iter().zip(incremental_meshes).enumerate()
++        {
++            assert!(
++                expected == actual,
++                "step {step} mutation {mutation}: drawable {index} diverged from full update",
++            );
++        }
++    }
++}

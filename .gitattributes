@@ -19,3 +19,4 @@
 third_party/mocari/** linguist-vendored
 app/lib/src/rust/** linguist-generated=true
 crates/mocari_host/src/frb_generated.rs linguist-generated=true
+*.crate binary
