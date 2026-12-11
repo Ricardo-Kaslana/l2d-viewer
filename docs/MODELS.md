@@ -53,6 +53,27 @@ at 1x even though the renderer is behaving correctly. Pinch on a phone, scroll
 on Windows, or use the **In** button to zoom; **Reset** returns to the
 mesh-bounds fit.
 
+## Importing custom motions
+
+The Viewer can import user-supplied Cubism `*.motion3.json` files for the
+currently loaded model. Imported motions are copied into the app-private
+motion library; the model directory and `model3.json` are never modified.
+
+- On Windows the library lives under `C:\Users\<user>\.l2d-viewer\`.
+- On Android it lives under the application-support directory
+  (`files/live2d-viewer/` for the app's private storage).
+- Each imported file becomes a motion group. Groups can be renamed or deleted
+  from the Viewer's motion panel.
+- Motion files are validated before import: `motion3.json` version 3, UTF-8,
+  finite duration, at most 8 MiB per file, and bounded curve/segment counts.
+- Motions are model-specific: curves target parameter IDs. A motion authored
+  for another model can be imported, but only curves whose IDs exist in the
+  current model take effect.
+- Motion `UserData` and audio cues are not played in this version.
+
+Do not commit imported motion files or include proprietary motion data in a
+pull request without documented redistribution rights.
+
 ## Test models
 
 Asset-dependent Rust tests are marked `#[ignore]` and read:

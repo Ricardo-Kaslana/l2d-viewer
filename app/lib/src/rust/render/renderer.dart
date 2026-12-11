@@ -13,10 +13,20 @@ class ModelInfo {
   final int version;
   final List<String> motionGroups;
 
-  const ModelInfo({required this.version, required this.motionGroups});
+  /// Subset of `motion_groups` that came from the app-private motion
+  /// library. The Viewer uses this to decorate imported rows and offer
+  /// rename/delete actions.
+  final List<String> importedMotionGroups;
+
+  const ModelInfo({
+    required this.version,
+    required this.motionGroups,
+    required this.importedMotionGroups,
+  });
 
   @override
-  int get hashCode => version.hashCode ^ motionGroups.hashCode;
+  int get hashCode =>
+      version.hashCode ^ motionGroups.hashCode ^ importedMotionGroups.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -24,5 +34,32 @@ class ModelInfo {
       other is ModelInfo &&
           runtimeType == other.runtimeType &&
           version == other.version &&
-          motionGroups == other.motionGroups;
+          motionGroups == other.motionGroups &&
+          importedMotionGroups == other.importedMotionGroups;
+}
+
+/// Result of replacing the imported motion groups on a loaded model.
+class MotionGroupsSnapshot {
+  final List<String> motionGroups;
+  final List<String> importedMotionGroups;
+  final List<String> warnings;
+
+  const MotionGroupsSnapshot({
+    required this.motionGroups,
+    required this.importedMotionGroups,
+    required this.warnings,
+  });
+
+  @override
+  int get hashCode =>
+      motionGroups.hashCode ^ importedMotionGroups.hashCode ^ warnings.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MotionGroupsSnapshot &&
+          runtimeType == other.runtimeType &&
+          motionGroups == other.motionGroups &&
+          importedMotionGroups == other.importedMotionGroups &&
+          warnings == other.warnings;
 }

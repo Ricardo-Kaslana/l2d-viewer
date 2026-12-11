@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
+
+import '../util/app_paths.dart';
 
 /// Supported frame-rate cap options for the Viewer, in the order shown in
 /// the Settings UI. The trailing `0` is the "Unlimited" cap (the frame loop
@@ -15,7 +16,9 @@ const List<int> kFpsCapOptions = [30, 60, 120, 0];
 /// [SettingsRepo.librarySortField]).
 int _sanitizeFps(int? value) => kFpsCapOptions.contains(value) ? value! : 60;
 
-/// Settings repository backed by a JSON file in the app support directory.
+/// Settings repository backed by `settings.json` in the app data root
+/// (`C:\Users\<user>\.l2d-viewer` on Windows; app-private support storage
+/// elsewhere).
 ///
 /// Persisted fields: [packageSourceUrl], [customModelPaths], [lastSelectedModelPath].
 /// Values survive app restarts. The file is written on every change via [save].
@@ -161,8 +164,7 @@ class SettingsRepo {
   Future<void> _writeToDisk() async {
     final file = await _file();
     // Ensure the parent directory exists. On a fresh install the
-    // `live2d-viewer/` subdirectory under the app support directory
-    // has not been created yet, and `File.writeAsString` does not
+    // app data root has not been created yet, and `File.writeAsString` does not
     // create intermediate directories — it throws
     // `PathNotFoundException` instead. `create(recursive: true)` is
     // idempotent, so calling it on every write is safe and cheap.
@@ -193,8 +195,8 @@ class SettingsRepo {
   }
 
   static Future<File> _file() async {
-    final base = await getApplicationSupportDirectory();
-    return File('${base.path}/live2d-viewer/settings.json');
+    final root = await appDataRoot();
+    return File('${root.path}/settings.json');
   }
 }
 

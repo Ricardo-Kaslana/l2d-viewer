@@ -10,7 +10,10 @@ use crate::frb_generated::StreamSink;
 use crate::render::device::RenderContext;
 use crate::render::frame_driver::{FrameDriver, FrameEvent};
 use crate::render::gesture::GestureSlot;
-use crate::render::renderer::{Live2dRenderer, ModelInfo};
+use crate::render::motion_import::{
+    inspect_motion3 as inspect_motion3_bytes, ImportedMotionGroup, MotionFileInfo,
+};
+use crate::render::renderer::{Live2dRenderer, ModelInfo, MotionGroupsSnapshot};
 use crate::render::texture_export::SharedTextureHandle;
 
 /// Convert an FPS cap into the frame-loop's per-frame interval in
@@ -24,6 +27,13 @@ fn fps_to_frame_micros(fps: u32) -> u32 {
         None => 0,
         Some(micros) => micros.max(1),
     }
+}
+
+/// Parse a Cubism `motion3.json` payload without modifying the motion library.
+/// Used by the import dialog to show duration/loop/curve metadata and reject
+/// invalid files before anything is written to disk.
+pub fn inspect_motion3(data: Vec<u8>) -> Result<MotionFileInfo, String> {
+    inspect_motion3_bytes(&data)
 }
 
 /// Thread-safe handle to a [`Live2dRenderer`] intended for the Flutter-Rust
@@ -90,14 +100,21 @@ impl RendererHandle {
     /// `Instance of 'HostErrorImpl'` with no message. Load failures are
     /// user-facing (error banner in the Viewer), so the display string
     /// must survive the bridge.
-    pub fn load_model(&self, path: String) -> Result<ModelInfo, String> {
-        log::info!("[live2d] load_model called with path: {path}");
+    pub fn load_model(
+        &self,
+        path: String,
+        imported_motions: Vec<ImportedMotionGroup>,
+    ) -> Result<ModelInfo, String> {
+        log::info!(
+            "[live2d] load_model called with path: {path} ({} imported groups)",
+            imported_motions.len()
+        );
         let mut renderer = self.renderer.lock().unwrap_or_else(|e| {
             log::error!("[live2d] load_model: recovering from poisoned mutex");
             e.into_inner()
         });
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            renderer.load_model(Path::new(&path))
+            renderer.load_model_with_motions(Path::new(&path), &imported_motions)
         }));
         match result {
             Ok(Ok(info)) => {
@@ -229,6 +246,19 @@ impl RendererHandle {
     pub fn get_motion_groups(&self) -> Result<Vec<String>, HostError> {
         let renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
         Ok(renderer.get_motion_groups())
+    }
+
+    /// Replace only the imported motion groups on the current model. This is
+    /// the hot path after import/rename/delete: no GPU resources are rebuilt.
+    pub fn replace_imported_motions(
+        &self,
+        imported_motions: Vec<ImportedMotionGroup>,
+    ) -> Result<MotionGroupsSnapshot, String> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        if renderer.stage.is_none() {
+            return Err("no model loaded".to_string());
+        }
+        Ok(renderer.replace_imported_motions(&imported_motions))
     }
 
     pub fn trigger_motion(&self, group: String) -> Result<(), HostError> {
@@ -915,7 +945,7 @@ mod tests {
         };
         let model_path = test_model_path();
         handle
-            .load_model(model_path.to_string_lossy().to_string())
+            .load_model(model_path.to_string_lossy().to_string(), Vec::new())
             .unwrap();
         let groups = handle.get_motion_groups().unwrap();
 
@@ -1019,7 +1049,7 @@ mod tests {
             .unwrap_or(500);
 
         // Prime with the first model so the worker has something to render.
-        handle.load_model(models[0].clone()).unwrap();
+        handle.load_model(models[0].clone(), Vec::new()).unwrap();
 
         let renderer = handle.renderer.clone();
         let stop = Arc::new(AtomicBool::new(false));
@@ -1074,7 +1104,7 @@ mod tests {
             // returns Err (via its `catch_unwind`) — exactly the recoverable
             // error the Dart side handles in production. The teardown-AV
             // guard does not depend on every load succeeding.
-            if handle.load_model(model.clone()).is_ok() {
+            if handle.load_model(model.clone(), Vec::new()).is_ok() {
                 loaded += 1;
             }
             let _ = handle.trigger_motion("idle".to_string());

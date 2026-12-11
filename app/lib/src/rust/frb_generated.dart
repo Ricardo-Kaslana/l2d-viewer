@@ -12,6 +12,7 @@ import 'frb_generated.io.dart'
     if (dart.library.js_interop) 'frb_generated.web.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'render/frame_driver.dart';
+import 'render/motion_import.dart';
 import 'render/renderer.dart';
 import 'render/texture_export.dart';
 
@@ -66,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.9.0';
 
   @override
-  int get rustContentHash => 327743635;
+  int get rustContentHash => 1836410660;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -98,6 +99,7 @@ abstract class RustLibApi extends BaseApi {
   Future<ModelInfo> crateFrbApiRendererHandleLoadModel({
     required RendererHandle that,
     required String path,
+    required List<ImportedMotionGroup> importedMotions,
   });
 
   Future<RendererHandle> crateFrbApiRendererHandleNew({
@@ -122,6 +124,11 @@ abstract class RustLibApi extends BaseApi {
 
   Future<SharedTextureHandle> crateFrbApiRendererHandleRenderToTexture({
     required RendererHandle that,
+  });
+
+  Future<MotionGroupsSnapshot> crateFrbApiRendererHandleReplaceImportedMotions({
+    required RendererHandle that,
+    required List<ImportedMotionGroup> importedMotions,
   });
 
   Future<void> crateFrbApiRendererHandleResetGesture({
@@ -185,6 +192,8 @@ abstract class RustLibApi extends BaseApi {
     required RendererHandle that,
     required double factor,
   });
+
+  Future<MotionFileInfo> crateFrbApiInspectMotion3({required List<int> data});
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_HostError;
@@ -378,6 +387,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<ModelInfo> crateFrbApiRendererHandleLoadModel({
     required RendererHandle that,
     required String path,
+    required List<ImportedMotionGroup> importedMotions,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -388,6 +398,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(path, serializer);
+          sse_encode_list_imported_motion_group(importedMotions, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -400,7 +411,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_String,
         ),
         constMeta: kCrateFrbApiRendererHandleLoadModelConstMeta,
-        argValues: [that, path],
+        argValues: [that, path, importedMotions],
         apiImpl: this,
       ),
     );
@@ -409,7 +420,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateFrbApiRendererHandleLoadModelConstMeta =>
       const TaskConstMeta(
         debugName: "RendererHandle_load_model",
-        argNames: ["that", "path"],
+        argNames: ["that", "path", "importedMotions"],
       );
 
   @override
@@ -636,6 +647,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<MotionGroupsSnapshot> crateFrbApiRendererHandleReplaceImportedMotions({
+    required RendererHandle that,
+    required List<ImportedMotionGroup> importedMotions,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRendererHandle(
+            that,
+            serializer,
+          );
+          sse_encode_list_imported_motion_group(importedMotions, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_motion_groups_snapshot,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateFrbApiRendererHandleReplaceImportedMotionsConstMeta,
+        argValues: [that, importedMotions],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiRendererHandleReplaceImportedMotionsConstMeta =>
+      const TaskConstMeta(
+        debugName: "RendererHandle_replace_imported_motions",
+        argNames: ["that", "importedMotions"],
+      );
+
+  @override
   Future<void> crateFrbApiRendererHandleResetGesture({
     required RendererHandle that,
   }) {
@@ -650,7 +699,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 13,
             port: port_,
           );
         },
@@ -691,7 +740,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 14,
             port: port_,
           );
         },
@@ -736,7 +785,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 15,
             port: port_,
           );
         },
@@ -775,7 +824,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 16,
             port: port_,
           );
         },
@@ -820,7 +869,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 17,
             port: port_,
           );
         },
@@ -859,7 +908,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 18,
             port: port_,
           );
         },
@@ -899,7 +948,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 19,
             port: port_,
           );
         },
@@ -939,7 +988,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 19,
+              funcId: 20,
               port: port_,
             );
           },
@@ -977,7 +1026,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 21,
             port: port_,
           );
         },
@@ -1011,7 +1060,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 22,
             port: port_,
           );
         },
@@ -1047,7 +1096,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 23,
             port: port_,
           );
         },
@@ -1086,7 +1135,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 24,
             port: port_,
           );
         },
@@ -1107,6 +1156,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         debugName: "RendererHandle_zoom",
         argNames: ["that", "factor"],
       );
+
+  @override
+  Future<MotionFileInfo> crateFrbApiInspectMotion3({required List<int> data}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_prim_u_8_loose(data, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 25,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_motion_file_info,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateFrbApiInspectMotion3ConstMeta,
+        argValues: [data],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiInspectMotion3ConstMeta =>
+      const TaskConstMeta(debugName: "inspect_motion3", argNames: ["data"]);
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_HostError => wire
@@ -1216,6 +1293,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool dco_decode_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as bool;
+  }
+
+  @protected
   (double, double) dco_decode_box_autoadd_record_f_32_f_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as (double, double);
@@ -1264,9 +1347,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ImportedMotionGroup dco_decode_imported_motion_group(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ImportedMotionGroup(
+      name: dco_decode_String(arr[0]),
+      files: dco_decode_list_String(arr[1]),
+    );
+  }
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<ImportedMotionGroup> dco_decode_list_imported_motion_group(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_imported_motion_group)
+        .toList();
+  }
+
+  @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as List<int>;
   }
 
   @protected
@@ -1279,11 +1388,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ModelInfo dco_decode_model_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return ModelInfo(
       version: dco_decode_u_32(arr[0]),
       motionGroups: dco_decode_list_String(arr[1]),
+      importedMotionGroups: dco_decode_list_String(arr[2]),
+    );
+  }
+
+  @protected
+  MotionFileInfo dco_decode_motion_file_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return MotionFileInfo(
+      durationSeconds: dco_decode_f_64(arr[0]),
+      fps: dco_decode_f_64(arr[1]),
+      looping: dco_decode_bool(arr[2]),
+      curveCount: dco_decode_u_32(arr[3]),
+      parameterCurveCount: dco_decode_u_32(arr[4]),
+      partOpacityCurveCount: dco_decode_u_32(arr[5]),
+    );
+  }
+
+  @protected
+  MotionGroupsSnapshot dco_decode_motion_groups_snapshot(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return MotionGroupsSnapshot(
+      motionGroups: dco_decode_list_String(arr[0]),
+      importedMotionGroups: dco_decode_list_String(arr[1]),
+      warnings: dco_decode_list_String(arr[2]),
     );
   }
 
@@ -1470,6 +1609,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool sse_decode_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
   (double, double) sse_decode_box_autoadd_record_f_32_f_32(
     SseDeserializer deserializer,
   ) {
@@ -1523,6 +1668,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ImportedMotionGroup sse_decode_imported_motion_group(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_files = sse_decode_list_String(deserializer);
+    return ImportedMotionGroup(name: var_name, files: var_files);
+  }
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1532,6 +1687,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ans_.add(sse_decode_String(deserializer));
     }
     return ans_;
+  }
+
+  @protected
+  List<ImportedMotionGroup> sse_decode_list_imported_motion_group(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ImportedMotionGroup>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_imported_motion_group(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint8List(len_);
   }
 
   @protected
@@ -1546,7 +1722,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_version = sse_decode_u_32(deserializer);
     var var_motionGroups = sse_decode_list_String(deserializer);
-    return ModelInfo(version: var_version, motionGroups: var_motionGroups);
+    var var_importedMotionGroups = sse_decode_list_String(deserializer);
+    return ModelInfo(
+      version: var_version,
+      motionGroups: var_motionGroups,
+      importedMotionGroups: var_importedMotionGroups,
+    );
+  }
+
+  @protected
+  MotionFileInfo sse_decode_motion_file_info(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_durationSeconds = sse_decode_f_64(deserializer);
+    var var_fps = sse_decode_f_64(deserializer);
+    var var_looping = sse_decode_bool(deserializer);
+    var var_curveCount = sse_decode_u_32(deserializer);
+    var var_parameterCurveCount = sse_decode_u_32(deserializer);
+    var var_partOpacityCurveCount = sse_decode_u_32(deserializer);
+    return MotionFileInfo(
+      durationSeconds: var_durationSeconds,
+      fps: var_fps,
+      looping: var_looping,
+      curveCount: var_curveCount,
+      parameterCurveCount: var_parameterCurveCount,
+      partOpacityCurveCount: var_partOpacityCurveCount,
+    );
+  }
+
+  @protected
+  MotionGroupsSnapshot sse_decode_motion_groups_snapshot(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_motionGroups = sse_decode_list_String(deserializer);
+    var var_importedMotionGroups = sse_decode_list_String(deserializer);
+    var var_warnings = sse_decode_list_String(deserializer);
+    return MotionGroupsSnapshot(
+      motionGroups: var_motionGroups,
+      importedMotionGroups: var_importedMotionGroups,
+      warnings: var_warnings,
+    );
   }
 
   @protected
@@ -1630,12 +1845,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int sse_decode_i_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getInt32();
-  }
-
-  @protected
-  bool sse_decode_bool(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getUint8() != 0;
   }
 
   @protected
@@ -1762,6 +1971,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_bool(bool self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
   void sse_encode_box_autoadd_record_f_32_f_32(
     (double, double) self,
     SseSerializer serializer,
@@ -1811,12 +2026,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_imported_motion_group(
+    ImportedMotionGroup self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_list_String(self.files, serializer);
+  }
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_String(item, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_list_imported_motion_group(
+    List<ImportedMotionGroup> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_imported_motion_group(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_prim_u_8_loose(
+    List<int> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putUint8List(
+      self is Uint8List ? self : Uint8List.fromList(self),
+    );
   }
 
   @protected
@@ -1834,6 +2083,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.version, serializer);
     sse_encode_list_String(self.motionGroups, serializer);
+    sse_encode_list_String(self.importedMotionGroups, serializer);
+  }
+
+  @protected
+  void sse_encode_motion_file_info(
+    MotionFileInfo self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_f_64(self.durationSeconds, serializer);
+    sse_encode_f_64(self.fps, serializer);
+    sse_encode_bool(self.looping, serializer);
+    sse_encode_u_32(self.curveCount, serializer);
+    sse_encode_u_32(self.parameterCurveCount, serializer);
+    sse_encode_u_32(self.partOpacityCurveCount, serializer);
+  }
+
+  @protected
+  void sse_encode_motion_groups_snapshot(
+    MotionGroupsSnapshot self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_String(self.motionGroups, serializer);
+    sse_encode_list_String(self.importedMotionGroups, serializer);
+    sse_encode_list_String(self.warnings, serializer);
   }
 
   @protected
@@ -1915,12 +2190,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_i_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putInt32(self);
-  }
-
-  @protected
-  void sse_encode_bool(bool self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putUint8(self ? 1 : 0);
   }
 }
 
@@ -2020,8 +2289,14 @@ class RendererHandleImpl extends RustOpaque implements RendererHandle {
   /// `Instance of 'HostErrorImpl'` with no message. Load failures are
   /// user-facing (error banner in the Viewer), so the display string
   /// must survive the bridge.
-  Future<ModelInfo> loadModel({required String path}) => RustLib.instance.api
-      .crateFrbApiRendererHandleLoadModel(that: this, path: path);
+  Future<ModelInfo> loadModel({
+    required String path,
+    required List<ImportedMotionGroup> importedMotions,
+  }) => RustLib.instance.api.crateFrbApiRendererHandleLoadModel(
+    that: this,
+    path: path,
+    importedMotions: importedMotions,
+  );
 
   Future<void> panDelta({
     required double dx,
@@ -2054,6 +2329,15 @@ class RendererHandleImpl extends RustOpaque implements RendererHandle {
   /// scope and must never close Rust's original.
   Future<SharedTextureHandle> renderToTexture() =>
       RustLib.instance.api.crateFrbApiRendererHandleRenderToTexture(that: this);
+
+  /// Replace only the imported motion groups on the current model. This is
+  /// the hot path after import/rename/delete: no GPU resources are rebuilt.
+  Future<MotionGroupsSnapshot> replaceImportedMotions({
+    required List<ImportedMotionGroup> importedMotions,
+  }) => RustLib.instance.api.crateFrbApiRendererHandleReplaceImportedMotions(
+    that: this,
+    importedMotions: importedMotions,
+  );
 
   Future<void> resetGesture() =>
       RustLib.instance.api.crateFrbApiRendererHandleResetGesture(that: this);

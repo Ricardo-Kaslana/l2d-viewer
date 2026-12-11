@@ -8,8 +8,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bridge/immersive_channel.dart';
 import '../bridge/texture_android_channel.dart';
-import '../features/viewer/motion_panel.dart';
 import '../data/settings_repo.dart';
+import '../features/viewer/motion_import_flow.dart';
+import '../features/viewer/motion_panel.dart';
 import '../providers/model_provider.dart';
 import '../providers/renderer_provider.dart';
 import '../util/log.dart';
@@ -131,6 +132,10 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
   /// Fullscreen no-UI mode: every overlay (panel, badges, shell header,
   /// navigation rail, cursor) is hidden until Esc or a tap restores it.
   bool _noUi = false;
+
+  /// True while the motion picker/import flow is active; shows a spinner in
+  /// the motion panel header and prevents duplicate pickers.
+  bool _isImportingMotions = false;
 
   /// Keeps keyboard shortcuts alive while no-UI mode has removed the
   /// button that was previously focused.
@@ -259,6 +264,16 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
         notifier.reattachAndroidSurface();
       default:
         break;
+    }
+  }
+
+  Future<void> _importMotions() async {
+    if (_isImportingMotions) return;
+    setState(() => _isImportingMotions = true);
+    try {
+      await runMotionImportFlow(context: context, ref: ref);
+    } finally {
+      if (mounted) setState(() => _isImportingMotions = false);
     }
   }
 
@@ -751,9 +766,7 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
             icon: Icons.play_circle_outline,
             label: 'Motions',
             badge: groups.isNotEmpty ? groups.length : null,
-            onPressed: groups.isNotEmpty
-                ? () => press(() => _showMotionSheet(groups, notifier))
-                : null,
+            onPressed: hasModel ? () => press(_showMotionSheet) : null,
           ),
         ],
       ),
@@ -859,8 +872,8 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
   }
 
   /// Motion picker as a Material bottom sheet (Android-native pattern).
-  void _showMotionSheet(List<String> groups, RendererNotifier notifier) {
-    _showMotionBottomSheet(context, groups, notifier);
+  void _showMotionSheet() {
+    _showMotionBottomSheet(context, ref.read(rendererProvider), ref);
   }
 
   /// Bare render surface for fullscreen no-UI mode.
@@ -1127,7 +1140,20 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
 
     final motionList = MotionPanel(
       groups: renderer.motionGroups,
+      importedGroups: renderer.importedMotionGroups.toSet(),
       onTap: notifier.triggerMotion,
+      onImport: hasModel && !_isImportingMotions ? _importMotions : null,
+      isImporting: _isImportingMotions,
+      onRename: (name) => renameImportedMotionGroup(
+        context: context,
+        ref: ref,
+        currentName: name,
+      ),
+      onDelete: (name) => deleteImportedMotionGroup(
+        context: context,
+        ref: ref,
+        currentName: name,
+      ),
       scrollable: scrollable,
       expand: scrollable,
     );
@@ -1454,9 +1480,7 @@ class _LandscapeImmersiveViewerState
             icon: Icons.play_circle_outline,
             tooltip: 'Motions',
             badge: groups.isNotEmpty ? groups.length : null,
-            onPressed: groups.isNotEmpty
-                ? () => press(() => _showMotionSheet(groups, notifier))
-                : null,
+            onPressed: hasModel ? () => press(_showMotionSheet) : null,
           ),
         ],
       ),
@@ -1552,8 +1576,8 @@ class _LandscapeImmersiveViewerState
     );
   }
 
-  void _showMotionSheet(List<String> groups, RendererNotifier notifier) {
-    _showMotionBottomSheet(context, groups, notifier);
+  void _showMotionSheet() {
+    _showMotionBottomSheet(context, ref.read(rendererProvider), ref);
   }
 }
 
@@ -1561,49 +1585,54 @@ class _LandscapeImmersiveViewerState
 /// landscape immersive viewer (identical content, different hosts).
 void _showMotionBottomSheet(
   BuildContext context,
-  List<String> groups,
-  RendererNotifier notifier,
+  RendererState renderer,
+  WidgetRef ref,
 ) {
   showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheetContext) {
-      return ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.6,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Text(
-                'Motions (${groups.length})',
-                style: Theme.of(sheetContext).textTheme.titleMedium,
-              ),
-            ),
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                children: [
-                  for (final g in groups)
-                    ListTile(
-                      leading: const Icon(Icons.play_circle_outline),
-                      title: Text(g),
-                      dense: true,
-                      onTap: () {
-                        notifier.triggerMotion(g);
-                        Navigator.of(sheetContext).pop();
-                      },
-                    ),
-                ],
-              ),
-            ),
-            SizedBox(height: MediaQuery.paddingOf(sheetContext).bottom),
-          ],
+      return SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+          ),
+          child: MotionPanel(
+            groups: renderer.motionGroups,
+            importedGroups: renderer.importedMotionGroups.toSet(),
+            scrollable: true,
+            maxHeight: MediaQuery.sizeOf(context).height * 0.5,
+            onTap: (group) {
+              ref.read(rendererProvider.notifier).triggerMotion(group);
+              Navigator.of(sheetContext).pop();
+            },
+            onImport: () {
+              Navigator.of(sheetContext).pop();
+              unawaited(runMotionImportFlow(context: context, ref: ref));
+            },
+            onRename: (name) {
+              Navigator.of(sheetContext).pop();
+              unawaited(
+                renameImportedMotionGroup(
+                  context: context,
+                  ref: ref,
+                  currentName: name,
+                ),
+              );
+            },
+            onDelete: (name) {
+              Navigator.of(sheetContext).pop();
+              unawaited(
+                deleteImportedMotionGroup(
+                  context: context,
+                  ref: ref,
+                  currentName: name,
+                ),
+              );
+            },
+          ),
         ),
       );
     },

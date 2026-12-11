@@ -70,8 +70,8 @@ The application ships without models; see
 - Downloads remote ZIP packages with SHA-256 verification, path-traversal
   rejection, size limits, safe extraction, and atomic installation.
 - Persists settings, remembers the last model, and supports zoom, pan, full
-  screen, a fullscreen no-UI mode, motion selection, and a configurable FPS
-  cap.
+  screen, a fullscreen no-UI mode, motion selection, motion import from local
+  `*.motion3.json` files, and a configurable FPS cap.
 - Ships with no Live2D model assets. You bring a model you are licensed to use.
 
 ## Keyboard shortcuts
@@ -92,6 +92,13 @@ icon in the toolbar) to show the same list in the app.
 | `F11` | Toggle fullscreen |
 | `Esc` | Restore the UI, then leave fullscreen |
 | `F1` | Show the shortcut list |
+
+## App data
+
+Windows keeps application data in `C:\Users\<user>\.l2d-viewer\`
+(`settings.json`, `models\`, `motion-library\`, and `tmp\`). Android keeps the
+same layout under its app-private support storage; uninstalling the app
+removes it.
 
 ## Supported platforms
 

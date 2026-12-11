@@ -5,6 +5,7 @@
 //! separately so pan / zoom / reset work regardless of whether a model is
 //! loaded.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -24,6 +25,7 @@ use crate::error::{HostError, LoadErrorKind, RenderErrorKind};
 use crate::render::device::{RenderContext, DEFAULT_FORMAT};
 use crate::render::fit::{fit_model_matrix, fit_model_scales, model_bounds};
 use crate::render::gesture::GestureSlot;
+use crate::render::motion_import::{load_group_motions, normalize_group_name, ImportedMotionGroup};
 use crate::render::shared_offscreen::SharedOffscreenTexture;
 
 const MASK_SIZE: u32 = 256;
@@ -101,15 +103,35 @@ pub struct Stage {
     pub rest_bounds: Option<(f32, f32, f32, f32)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MotionGroupSource {
+    /// Declared by the model's own `model3.json`.
+    Model,
+    /// Supplied by the app-private motion library.
+    Imported,
+}
+
 pub struct MotionGroupCache {
     pub name: String,
     pub motions: Vec<mocari::json::Motion3>,
     pub file_index: usize,
+    pub source: MotionGroupSource,
 }
 
 pub struct ModelInfo {
     pub version: u32,
     pub motion_groups: Vec<String>,
+    /// Subset of `motion_groups` that came from the app-private motion
+    /// library. The Viewer uses this to decorate imported rows and offer
+    /// rename/delete actions.
+    pub imported_motion_groups: Vec<String>,
+}
+
+/// Result of replacing the imported motion groups on a loaded model.
+pub struct MotionGroupsSnapshot {
+    pub motion_groups: Vec<String>,
+    pub imported_motion_groups: Vec<String>,
+    pub warnings: Vec<String>,
 }
 
 impl Live2dRenderer {
@@ -149,6 +171,17 @@ impl Live2dRenderer {
     /// so a headless renderer sized via `set_offscreen_size` gets a
     /// correct fit on first load instead of a degenerate 1×1.
     pub fn load_model(&mut self, path: &Path) -> Result<ModelInfo, HostError> {
+        self.load_model_with_motions(path, &[])
+    }
+
+    /// Load a model and merge the supplied app-private motion groups with the
+    /// model's own `model3.json` groups. Import failures are non-fatal: the
+    /// model still loads and the failing entries are logged.
+    pub fn load_model_with_motions(
+        &mut self,
+        path: &Path,
+        imported_motions: &[ImportedMotionGroup],
+    ) -> Result<ModelInfo, HostError> {
         log::info!("[live2d] renderer.load_model: path={}", path.display());
         let (win_w, win_h) = self
             .offscreen_size
@@ -235,20 +268,39 @@ impl Live2dRenderer {
                     name: name.clone(),
                     motions: files,
                     file_index: 0,
+                    source: MotionGroupSource::Model,
                 });
             }
         }
 
-        let motion_group_index = motion_groups
+        // Default playback only considers model-native groups: imported
+        // motions should never silently steal the initial idle animation.
+        let native_group_count = motion_groups.len();
+        let mut import_warnings = Vec::new();
+        append_imported_motion_groups(&mut motion_groups, imported_motions, &mut import_warnings);
+        for warning in &import_warnings {
+            log::warn!("[live2d] load_model: {warning}");
+        }
+
+        let motion_group_index = motion_groups[..native_group_count]
             .iter()
             .position(|g| g.name == "idle")
             .unwrap_or(0);
-        let player = motion_groups
-            .get(motion_group_index)
-            .and_then(|g| g.motions.first().map(|md| MotionPlayer::new(md.clone())));
+        let player = if native_group_count > 0 {
+            motion_groups
+                .get(motion_group_index)
+                .and_then(|g| g.motions.first().map(|md| MotionPlayer::new(md.clone())))
+        } else {
+            None
+        };
 
         let version = rt.model().version();
         let motion_group_names = motion_groups.iter().map(|g| g.name.clone()).collect();
+        let imported_group_names = motion_groups
+            .iter()
+            .filter(|g| g.source == MotionGroupSource::Imported)
+            .map(|g| g.name.clone())
+            .collect();
 
         self.stage = Some(Stage {
             runtime: rt,
@@ -280,7 +332,74 @@ impl Live2dRenderer {
         Ok(ModelInfo {
             version,
             motion_groups: motion_group_names,
+            imported_motion_groups: imported_group_names,
         })
+    }
+
+    /// Replace the imported groups on the currently loaded model without
+    /// rebuilding textures/meshes/clipping resources. Used after an import,
+    /// rename, or delete. Model-native groups are never touched.
+    pub fn replace_imported_motions(
+        &mut self,
+        imported_motions: &[ImportedMotionGroup],
+    ) -> MotionGroupsSnapshot {
+        let Some(stage) = self.stage.as_mut() else {
+            return MotionGroupsSnapshot {
+                motion_groups: Vec::new(),
+                imported_motion_groups: Vec::new(),
+                warnings: vec!["no model loaded".to_string()],
+            };
+        };
+
+        let active_name = stage
+            .motion_groups
+            .get(stage.motion_group_index)
+            .map(|g| g.name.clone());
+        stage
+            .motion_groups
+            .retain(|g| g.source == MotionGroupSource::Model);
+
+        let mut warnings = Vec::new();
+        append_imported_motion_groups(&mut stage.motion_groups, imported_motions, &mut warnings);
+        for warning in &warnings {
+            log::warn!("[live2d] replace_imported_motions: {warning}");
+        }
+
+        let active_index = active_name
+            .as_deref()
+            .and_then(|name| stage.motion_groups.iter().position(|g| g.name == name));
+        match active_index {
+            Some(index) => stage.motion_group_index = index,
+            None => {
+                // The active imported group disappeared (or no group was
+                // active). Fall back to the model's idle group; if the model
+                // has no motions at all, stay at index 0 and clear the
+                // player rather than leaving a dangling player for a deleted
+                // group.
+                let fallback = stage
+                    .motion_groups
+                    .iter()
+                    .position(|g| g.name == "idle")
+                    .unwrap_or(0);
+                stage.motion_group_index = fallback;
+                stage.motion_player = stage
+                    .motion_groups
+                    .get(fallback)
+                    .filter(|g| g.source == MotionGroupSource::Model)
+                    .and_then(|g| g.motions.first().map(|md| MotionPlayer::new(md.clone())));
+            }
+        }
+
+        MotionGroupsSnapshot {
+            motion_groups: stage.motion_groups.iter().map(|g| g.name.clone()).collect(),
+            imported_motion_groups: stage
+                .motion_groups
+                .iter()
+                .filter(|g| g.source == MotionGroupSource::Imported)
+                .map(|g| g.name.clone())
+                .collect(),
+            warnings,
+        }
     }
 
     /// Return the names of every loaded motion group.
@@ -865,9 +984,100 @@ impl Live2dRenderer {
     }
 }
 
+/// Append imported groups to `target`, skipping invalid/duplicate names and
+/// groups whose files all fail to parse. Warnings are user-adjacent strings
+/// without full filesystem paths.
+fn append_imported_motion_groups(
+    target: &mut Vec<MotionGroupCache>,
+    imported: &[ImportedMotionGroup],
+    warnings: &mut Vec<String>,
+) {
+    let mut used_names: HashSet<String> = target.iter().map(|g| g.name.to_lowercase()).collect();
+
+    for group in imported {
+        let Some(name) = normalize_group_name(&group.name) else {
+            warnings.push(format!(
+                "ignored imported motion group with invalid name {:?}",
+                group.name
+            ));
+            continue;
+        };
+        let key = name.to_lowercase();
+        if used_names.contains(&key) {
+            warnings.push(format!(
+                "ignored imported motion group '{name}': name already exists"
+            ));
+            continue;
+        }
+        if group.files.is_empty() {
+            warnings.push(format!("ignored imported motion group '{name}': no files"));
+            continue;
+        }
+
+        let motions = load_group_motions(&group.files, warnings);
+        if motions.is_empty() {
+            continue;
+        }
+        used_names.insert(key);
+        target.push(MotionGroupCache {
+            name,
+            motions,
+            file_index: 0,
+            source: MotionGroupSource::Imported,
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn append_imported_groups_rejects_duplicates_and_keeps_valid_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "mocari_motion_import_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let motion_path = dir.join("wave.motion3.json");
+        std::fs::write(
+            &motion_path,
+            r#"{"Version":3,"Meta":{"Duration":1.0,"Fps":30,"Loop":true,"CurveCount":1,"TotalSegmentCount":1,"TotalPointCount":0,"UserDataCount":0,"TotalUserDataSize":0},"Curves":[{"Target":"Parameter","Id":"ParamAngleX","Segments":[0,0,0,1,1]}]}"#,
+        )
+        .unwrap();
+
+        let mut target = vec![MotionGroupCache {
+            name: "Idle".to_string(),
+            motions: Vec::new(),
+            file_index: 0,
+            source: MotionGroupSource::Model,
+        }];
+        let imported = vec![
+            ImportedMotionGroup {
+                name: "Idle".to_string(),
+                files: vec![motion_path.display().to_string()],
+            },
+            ImportedMotionGroup {
+                name: "Wave".to_string(),
+                files: vec![motion_path.display().to_string()],
+            },
+        ];
+        let mut warnings = Vec::new();
+        append_imported_motion_groups(&mut target, &imported, &mut warnings);
+
+        let names: Vec<_> = target.iter().map(|group| group.name.as_str()).collect();
+        assert_eq!(names, ["Idle", "Wave"]);
+        assert_eq!(target[1].source, MotionGroupSource::Imported);
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.contains("already exists")));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     /// The Windows offscreen path must report "no Stage loaded" as
     /// `NoModel`, not `SurfaceInvalid` — the frame loop maps `NoModel`

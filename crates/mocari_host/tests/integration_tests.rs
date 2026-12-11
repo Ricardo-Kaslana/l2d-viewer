@@ -43,7 +43,7 @@ fn test_renderer_handle_operations() {
 
     // Load model and verify info returned.
     let info = handle
-        .load_model(model_path.to_string_lossy().to_string())
+        .load_model(model_path.to_string_lossy().to_string(), Vec::new())
         .unwrap();
     assert!(info.version >= 2, "moc3 version should be >= 2");
     eprintln!(
@@ -98,7 +98,7 @@ fn test_renderer_handle_resize_updates_shared_texture_dimensions() {
     let model_path = test_model_path();
 
     handle
-        .load_model(model_path.to_string_lossy().to_string())
+        .load_model(model_path.to_string_lossy().to_string(), Vec::new())
         .unwrap();
     handle.resize(640, 480).unwrap();
     let frame1 = handle.render_to_texture().unwrap();
@@ -134,7 +134,7 @@ fn test_set_window_size_drives_offscreen_dimensions() {
     let model_path = test_model_path();
 
     handle
-        .load_model(model_path.to_string_lossy().to_string())
+        .load_model(model_path.to_string_lossy().to_string(), Vec::new())
         .unwrap();
 
     // set_window_size + render should produce a frame of the requested size.

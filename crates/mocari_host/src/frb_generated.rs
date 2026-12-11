@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.9.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 327743635;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1836410660;
 
 // Section: executor
 
@@ -288,6 +288,10 @@ fn wire__crate__frb_api__RendererHandle_load_model_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RendererHandle>,
             >>::sse_decode(&mut deserializer);
             let api_path = <String>::sse_decode(&mut deserializer);
+            let api_imported_motions =
+                <Vec<crate::render::motion_import::ImportedMotionGroup>>::sse_decode(
+                    &mut deserializer,
+                );
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
@@ -305,8 +309,11 @@ fn wire__crate__frb_api__RendererHandle_load_model_impl(
                         }
                     }
                     let api_that_guard = api_that_guard.unwrap();
-                    let output_ok =
-                        crate::frb_api::RendererHandle::load_model(&*api_that_guard, api_path)?;
+                    let output_ok = crate::frb_api::RendererHandle::load_model(
+                        &*api_that_guard,
+                        api_path,
+                        api_imported_motions,
+                    )?;
                     Ok(output_ok)
                 })())
             }
@@ -583,6 +590,62 @@ fn wire__crate__frb_api__RendererHandle_render_to_texture_impl(
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok =
                         crate::frb_api::RendererHandle::render_to_texture(&*api_that_guard)?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__frb_api__RendererHandle_replace_imported_motions_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "RendererHandle_replace_imported_motions",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RendererHandle>,
+            >>::sse_decode(&mut deserializer);
+            let api_imported_motions =
+                <Vec<crate::render::motion_import::ImportedMotionGroup>>::sse_decode(
+                    &mut deserializer,
+                );
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::frb_api::RendererHandle::replace_imported_motions(
+                        &*api_that_guard,
+                        api_imported_motions,
+                    )?;
                     Ok(output_ok)
                 })())
             }
@@ -1234,6 +1297,39 @@ fn wire__crate__frb_api__RendererHandle_zoom_impl(
         },
     )
 }
+fn wire__crate__frb_api__inspect_motion3_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "inspect_motion3",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_data = <Vec<u8>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::frb_api::inspect_motion3(api_data)?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 
 // Section: related_funcs
 
@@ -1338,6 +1434,13 @@ impl SseDecode for String {
     }
 }
 
+impl SseDecode for bool {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_u8().unwrap() != 0
+    }
+}
+
 impl SseDecode for f32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1384,6 +1487,18 @@ impl SseDecode for crate::render::frame_driver::FrameEvent {
     }
 }
 
+impl SseDecode for crate::render::motion_import::ImportedMotionGroup {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_files = <Vec<String>>::sse_decode(deserializer);
+        return crate::render::motion_import::ImportedMotionGroup {
+            name: var_name,
+            files: var_files,
+        };
+    }
+}
+
 impl SseDecode for Vec<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1391,6 +1506,20 @@ impl SseDecode for Vec<String> {
         let mut ans_ = vec![];
         for idx_ in 0..len_ {
             ans_.push(<String>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::render::motion_import::ImportedMotionGroup> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = vec![];
+        for idx_ in 0..len_ {
+            ans_.push(
+                <crate::render::motion_import::ImportedMotionGroup>::sse_decode(deserializer),
+            );
         }
         return ans_;
     }
@@ -1413,9 +1542,45 @@ impl SseDecode for crate::render::renderer::ModelInfo {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_version = <u32>::sse_decode(deserializer);
         let mut var_motionGroups = <Vec<String>>::sse_decode(deserializer);
+        let mut var_importedMotionGroups = <Vec<String>>::sse_decode(deserializer);
         return crate::render::renderer::ModelInfo {
             version: var_version,
             motion_groups: var_motionGroups,
+            imported_motion_groups: var_importedMotionGroups,
+        };
+    }
+}
+
+impl SseDecode for crate::render::motion_import::MotionFileInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_durationSeconds = <f64>::sse_decode(deserializer);
+        let mut var_fps = <f64>::sse_decode(deserializer);
+        let mut var_looping = <bool>::sse_decode(deserializer);
+        let mut var_curveCount = <u32>::sse_decode(deserializer);
+        let mut var_parameterCurveCount = <u32>::sse_decode(deserializer);
+        let mut var_partOpacityCurveCount = <u32>::sse_decode(deserializer);
+        return crate::render::motion_import::MotionFileInfo {
+            duration_seconds: var_durationSeconds,
+            fps: var_fps,
+            looping: var_looping,
+            curve_count: var_curveCount,
+            parameter_curve_count: var_parameterCurveCount,
+            part_opacity_curve_count: var_partOpacityCurveCount,
+        };
+    }
+}
+
+impl SseDecode for crate::render::renderer::MotionGroupsSnapshot {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_motionGroups = <Vec<String>>::sse_decode(deserializer);
+        let mut var_importedMotionGroups = <Vec<String>>::sse_decode(deserializer);
+        let mut var_warnings = <Vec<String>>::sse_decode(deserializer);
+        return crate::render::renderer::MotionGroupsSnapshot {
+            motion_groups: var_motionGroups,
+            imported_motion_groups: var_importedMotionGroups,
+            warnings: var_warnings,
         };
     }
 }
@@ -1505,13 +1670,6 @@ impl SseDecode for i32 {
     }
 }
 
-impl SseDecode for bool {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        deserializer.cursor.read_u8().unwrap() != 0
-    }
-}
-
 fn pde_ffi_dispatcher_primary_impl(
     func_id: i32,
     port: flutter_rust_bridge::for_generated::MessagePort,
@@ -1566,63 +1724,70 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        12 => wire__crate__frb_api__RendererHandle_reset_gesture_impl(
+        12 => wire__crate__frb_api__RendererHandle_replace_imported_motions_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        13 => wire__crate__frb_api__RendererHandle_resize_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__frb_api__RendererHandle_set_clear_color_impl(
+        13 => wire__crate__frb_api__RendererHandle_reset_gesture_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        15 => wire__crate__frb_api__RendererHandle_set_fit_center_impl(
+        14 => wire__crate__frb_api__RendererHandle_resize_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__frb_api__RendererHandle_set_clear_color_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        16 => wire__crate__frb_api__RendererHandle_set_gesture_state_impl(
+        16 => wire__crate__frb_api__RendererHandle_set_fit_center_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        17 => wire__crate__frb_api__RendererHandle_set_target_fps_impl(
+        17 => wire__crate__frb_api__RendererHandle_set_gesture_state_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        18 => wire__crate__frb_api__RendererHandle_set_window_size_impl(
+        18 => wire__crate__frb_api__RendererHandle_set_target_fps_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        19 => wire__crate__frb_api__RendererHandle_start_frame_loop_impl(
+        19 => wire__crate__frb_api__RendererHandle_set_window_size_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        20 => wire__crate__frb_api__RendererHandle_stop_frame_loop_impl(
+        20 => wire__crate__frb_api__RendererHandle_start_frame_loop_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        21 => wire__crate__frb_api__RendererHandle_tap_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__frb_api__RendererHandle_trigger_motion_impl(
+        21 => wire__crate__frb_api__RendererHandle_stop_frame_loop_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        23 => wire__crate__frb_api__RendererHandle_zoom_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__frb_api__RendererHandle_tap_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__frb_api__RendererHandle_trigger_motion_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        24 => wire__crate__frb_api__RendererHandle_zoom_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__frb_api__inspect_motion3_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1721,11 +1886,33 @@ impl flutter_rust_bridge::IntoIntoDart<crate::render::frame_driver::FrameEvent>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::render::motion_import::ImportedMotionGroup {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.files.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::render::motion_import::ImportedMotionGroup
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::render::motion_import::ImportedMotionGroup>
+    for crate::render::motion_import::ImportedMotionGroup
+{
+    fn into_into_dart(self) -> crate::render::motion_import::ImportedMotionGroup {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::render::renderer::ModelInfo {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.version.into_into_dart().into_dart(),
             self.motion_groups.into_into_dart().into_dart(),
+            self.imported_motion_groups.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1738,6 +1925,53 @@ impl flutter_rust_bridge::IntoIntoDart<crate::render::renderer::ModelInfo>
     for crate::render::renderer::ModelInfo
 {
     fn into_into_dart(self) -> crate::render::renderer::ModelInfo {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::render::motion_import::MotionFileInfo {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.duration_seconds.into_into_dart().into_dart(),
+            self.fps.into_into_dart().into_dart(),
+            self.looping.into_into_dart().into_dart(),
+            self.curve_count.into_into_dart().into_dart(),
+            self.parameter_curve_count.into_into_dart().into_dart(),
+            self.part_opacity_curve_count.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::render::motion_import::MotionFileInfo
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::render::motion_import::MotionFileInfo>
+    for crate::render::motion_import::MotionFileInfo
+{
+    fn into_into_dart(self) -> crate::render::motion_import::MotionFileInfo {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::render::renderer::MotionGroupsSnapshot {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.motion_groups.into_into_dart().into_dart(),
+            self.imported_motion_groups.into_into_dart().into_dart(),
+            self.warnings.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::render::renderer::MotionGroupsSnapshot
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::render::renderer::MotionGroupsSnapshot>
+    for crate::render::renderer::MotionGroupsSnapshot
+{
+    fn into_into_dart(self) -> crate::render::renderer::MotionGroupsSnapshot {
         self
     }
 }
@@ -1844,6 +2078,13 @@ impl SseEncode for String {
     }
 }
 
+impl SseEncode for bool {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer.cursor.write_u8(self as _).unwrap();
+    }
+}
+
 impl SseEncode for f32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1887,12 +2128,30 @@ impl SseEncode for crate::render::frame_driver::FrameEvent {
     }
 }
 
+impl SseEncode for crate::render::motion_import::ImportedMotionGroup {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <Vec<String>>::sse_encode(self.files, serializer);
+    }
+}
+
 impl SseEncode for Vec<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <String>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::render::motion_import::ImportedMotionGroup> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::render::motion_import::ImportedMotionGroup>::sse_encode(item, serializer);
         }
     }
 }
@@ -1912,6 +2171,28 @@ impl SseEncode for crate::render::renderer::ModelInfo {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u32>::sse_encode(self.version, serializer);
         <Vec<String>>::sse_encode(self.motion_groups, serializer);
+        <Vec<String>>::sse_encode(self.imported_motion_groups, serializer);
+    }
+}
+
+impl SseEncode for crate::render::motion_import::MotionFileInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <f64>::sse_encode(self.duration_seconds, serializer);
+        <f64>::sse_encode(self.fps, serializer);
+        <bool>::sse_encode(self.looping, serializer);
+        <u32>::sse_encode(self.curve_count, serializer);
+        <u32>::sse_encode(self.parameter_curve_count, serializer);
+        <u32>::sse_encode(self.part_opacity_curve_count, serializer);
+    }
+}
+
+impl SseEncode for crate::render::renderer::MotionGroupsSnapshot {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<String>>::sse_encode(self.motion_groups, serializer);
+        <Vec<String>>::sse_encode(self.imported_motion_groups, serializer);
+        <Vec<String>>::sse_encode(self.warnings, serializer);
     }
 }
 
@@ -1992,13 +2273,6 @@ impl SseEncode for i32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         serializer.cursor.write_i32::<NativeEndian>(self).unwrap();
-    }
-}
-
-impl SseEncode for bool {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        serializer.cursor.write_u8(self as _).unwrap();
     }
 }
 

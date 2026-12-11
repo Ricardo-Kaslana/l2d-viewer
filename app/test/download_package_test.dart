@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:live2d_viewer/data/remote_package_repo.dart';
 import 'package:live2d_viewer/models/package_index.dart';
+import 'package:live2d_viewer/util/app_paths.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -14,6 +15,7 @@ void main() {
 
   setUp(() {
     tmpRoot = Directory.systemTemp.createTempSync('download_test_');
+    debugApplicationSupportOverride = tmpRoot;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           const MethodChannel('plugins.flutter.io/path_provider'),
@@ -32,6 +34,7 @@ void main() {
           const MethodChannel('plugins.flutter.io/path_provider'),
           null,
         );
+    debugApplicationSupportOverride = null;
     if (tmpRoot.existsSync()) tmpRoot.deleteSync(recursive: true);
   });
 

@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:live2d_viewer/data/settings_repo.dart';
+import 'package:live2d_viewer/util/app_paths.dart';
 
 /// Stub `path_provider`'s `getApplicationSupportDirectory` channel to
 /// return [tmpRoot] synchronously. Tests must call this inside
 /// `setUp` and remove the channel in `tearDown`.
 void stubPathProvider(Directory tmpRoot) {
+  debugApplicationSupportOverride = tmpRoot;
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(
         const MethodChannel('plugins.flutter.io/path_provider'),

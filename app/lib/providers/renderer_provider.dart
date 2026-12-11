@@ -6,11 +6,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bridge/texture_android_channel.dart';
 import '../bridge/texture_method_channel.dart';
+import '../data/motion_library_repo.dart';
 import '../data/settings_repo.dart';
 import '../src/rust/frb_api.dart';
 import '../src/rust/render/frame_driver.dart';
+import '../src/rust/render/motion_import.dart';
 import '../src/rust/render/texture_export.dart';
 import '../util/log.dart';
+import 'motion_library_provider.dart';
 
 /// Short, path-free error text for the UI. Other exceptions keep their message
 /// so tests and actionable renderer errors remain visible.
@@ -22,6 +25,25 @@ String _rendererErrorText(Object error) {
 /// Status of the renderer state machine.
 enum RendererStatus { idle, loading, ready, error }
 
+/// Input DTO for motion groups passed across the renderer boundary.
+class MotionGroupInput {
+  const MotionGroupInput({required this.name, required this.files});
+  final String name;
+  final List<String> files;
+}
+
+/// Result of a hot imported-motion refresh.
+class MotionGroupsResult {
+  const MotionGroupsResult({
+    required this.motionGroups,
+    required this.importedMotionGroups,
+    this.warnings = const [],
+  });
+  final List<String> motionGroups;
+  final List<String> importedMotionGroups;
+  final List<String> warnings;
+}
+
 /// Immutable snapshot of the renderer surface.
 class RendererState {
   const RendererState({
@@ -29,6 +51,7 @@ class RendererState {
     this.isModelLoaded = false,
     this.currentModelPath,
     this.motionGroups = const [],
+    this.importedMotionGroups = const [],
     this.status = RendererStatus.idle,
     this.errorMessage,
     this.textureId,
@@ -41,6 +64,9 @@ class RendererState {
   final bool isModelLoaded;
   final String? currentModelPath;
   final List<String> motionGroups;
+
+  /// Subset of [motionGroups] supplied by the app-private motion library.
+  final List<String> importedMotionGroups;
   final RendererStatus status;
   final String? errorMessage;
 
@@ -59,6 +85,7 @@ class RendererState {
     bool? isModelLoaded,
     String? currentModelPath,
     List<String>? motionGroups,
+    List<String>? importedMotionGroups,
     RendererStatus? status,
     String? errorMessage,
     bool clearError = false,
@@ -73,6 +100,7 @@ class RendererState {
       isModelLoaded: isModelLoaded ?? this.isModelLoaded,
       currentModelPath: currentModelPath ?? this.currentModelPath,
       motionGroups: motionGroups ?? this.motionGroups,
+      importedMotionGroups: importedMotionGroups ?? this.importedMotionGroups,
       status: status ?? this.status,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       textureId: clearTextureId ? null : (textureId ?? this.textureId),
@@ -85,14 +113,24 @@ class RendererState {
 
 /// Result of loading a model into the renderer.
 class ModelLoadResult {
-  const ModelLoadResult({required this.motionGroups});
+  const ModelLoadResult({
+    required this.motionGroups,
+    this.importedMotionGroups = const [],
+  });
   final List<String> motionGroups;
+  final List<String> importedMotionGroups;
 }
 
 /// Abstract renderer control surface.
 abstract class RendererApi {
   Future<void> initialize();
-  Future<ModelLoadResult> loadModel(String path);
+  Future<ModelLoadResult> loadModel(
+    String path, {
+    List<MotionGroupInput> importedMotions = const [],
+  });
+  Future<MotionGroupsResult> replaceImportedMotions(
+    List<MotionGroupInput> importedMotions,
+  );
   Future<void> triggerMotion(String group);
   Future<void> resetGesture();
   Future<void> tap();
@@ -163,15 +201,48 @@ class FrbRendererApi implements RendererApi {
   }
 
   @override
-  Future<ModelLoadResult> loadModel(String path) async {
+  Future<ModelLoadResult> loadModel(
+    String path, {
+    List<MotionGroupInput> importedMotions = const [],
+  }) async {
     final handle = await _getHandle();
     try {
-      final info = await handle.loadModel(path: path);
-      return ModelLoadResult(motionGroups: info.motionGroups);
+      final info = await handle.loadModel(
+        path: path,
+        importedMotions: _toRustMotionGroups(importedMotions),
+      );
+      return ModelLoadResult(
+        motionGroups: info.motionGroups,
+        importedMotionGroups: info.importedMotionGroups,
+      );
     } catch (e) {
       debugLog('[renderer] native loadModel failed: ${e.runtimeType}');
       throw 'Failed to load model';
     }
+  }
+
+  @override
+  Future<MotionGroupsResult> replaceImportedMotions(
+    List<MotionGroupInput> importedMotions,
+  ) async {
+    final handle = await _getHandle();
+    final snapshot = await handle.replaceImportedMotions(
+      importedMotions: _toRustMotionGroups(importedMotions),
+    );
+    return MotionGroupsResult(
+      motionGroups: snapshot.motionGroups,
+      importedMotionGroups: snapshot.importedMotionGroups,
+      warnings: snapshot.warnings,
+    );
+  }
+
+  static List<ImportedMotionGroup> _toRustMotionGroups(
+    List<MotionGroupInput> groups,
+  ) {
+    return [
+      for (final group in groups)
+        ImportedMotionGroup(name: group.name, files: group.files),
+    ];
   }
 
   @override
@@ -382,10 +453,12 @@ const int kMaxAndroidRenderEdge = 1600;
 
 /// State notifier owning the renderer lifecycle.
 class RendererNotifier extends StateNotifier<RendererState> {
-  RendererNotifier(this._api, this._ref) : super(const RendererState());
+  RendererNotifier(this._api, this._ref, this._motionLibrary)
+    : super(const RendererState());
 
   final RendererApi _api;
   final Ref _ref;
+  final MotionLibraryRepository _motionLibrary;
   StreamSubscription<FrameEvent>? _frameSub;
 
   /// Whether the current frame loop renders to an Android SurfaceTexture
@@ -536,14 +609,19 @@ class RendererNotifier extends StateNotifier<RendererState> {
     await saveCurrentGesture();
     state = state.copyWith(status: RendererStatus.loading, clearError: true);
     try {
-      final result = await _api.loadModel(path);
+      final result = await _api.loadModel(
+        path,
+        importedMotions: await _importedMotionInputs(path),
+      );
       debugLog(
-        '[renderer] loadModel: OK, ${result.motionGroups.length} motion groups',
+        '[renderer] loadModel: OK, ${result.motionGroups.length} motion groups '
+        '(${result.importedMotionGroups.length} imported)',
       );
       state = state.copyWith(
         isModelLoaded: true,
         currentModelPath: path,
         motionGroups: result.motionGroups,
+        importedMotionGroups: result.importedMotionGroups,
         status: RendererStatus.ready,
         clearError: true,
       );
@@ -555,6 +633,51 @@ class RendererNotifier extends StateNotifier<RendererState> {
         status: RendererStatus.error,
         errorMessage: _rendererErrorText(e),
       );
+    }
+  }
+
+  /// Resolve the current model's imported motion groups into bridge inputs.
+  Future<List<MotionGroupInput>> _importedMotionInputs(String modelPath) async {
+    try {
+      final groups = await _motionLibrary.groupsForModel(modelPath);
+      final inputs = <MotionGroupInput>[];
+      for (final group in groups) {
+        final files = group.files
+            .map((file) => file.absolutePath)
+            .whereType<String>()
+            .toList();
+        if (files.isNotEmpty) {
+          inputs.add(MotionGroupInput(name: group.name, files: files));
+        }
+      }
+      return inputs;
+    } catch (e) {
+      // A broken motion library must not prevent the model from loading.
+      debugLog('[renderer] imported motion lookup failed: ${e.runtimeType}');
+      return const [];
+    }
+  }
+
+  /// Re-read the motion library and hot-replace only the imported groups on
+  /// the currently loaded model. Returns null when no model is loaded.
+  Future<MotionGroupsResult?> reloadImportedMotionGroups() async {
+    final modelPath = state.currentModelPath;
+    if (modelPath == null || !state.isModelLoaded) return null;
+    try {
+      final result = await _api.replaceImportedMotions(
+        await _importedMotionInputs(modelPath),
+      );
+      state = state.copyWith(
+        motionGroups: result.motionGroups,
+        importedMotionGroups: result.importedMotionGroups,
+      );
+      return result;
+    } catch (e) {
+      state = state.copyWith(
+        status: RendererStatus.error,
+        errorMessage: _rendererErrorText(e),
+      );
+      return null;
     }
   }
 
@@ -1264,6 +1387,10 @@ class RendererNotifier extends StateNotifier<RendererState> {
 /// Provider for the renderer state.
 final rendererProvider = StateNotifierProvider<RendererNotifier, RendererState>(
   (ref) {
-    return RendererNotifier(ref.watch(rendererApiProvider), ref);
+    return RendererNotifier(
+      ref.watch(rendererApiProvider),
+      ref,
+      ref.watch(motionLibraryRepoProvider),
+    );
   },
 );

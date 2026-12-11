@@ -9,8 +9,18 @@ class StubRendererApi implements RendererApi {
   Future<void> initialize() async {}
 
   @override
-  Future<ModelLoadResult> loadModel(String path) async {
+  Future<ModelLoadResult> loadModel(
+    String path, {
+    List<MotionGroupInput> importedMotions = const [],
+  }) async {
     return const ModelLoadResult(motionGroups: []);
+  }
+
+  @override
+  Future<MotionGroupsResult> replaceImportedMotions(
+    List<MotionGroupInput> importedMotions,
+  ) async {
+    return const MotionGroupsResult(motionGroups: [], importedMotionGroups: []);
   }
 
   @override

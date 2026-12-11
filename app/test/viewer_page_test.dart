@@ -8,10 +8,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:live2d_viewer/data/settings_repo.dart';
 import 'package:live2d_viewer/pages/viewer_page.dart';
 import 'package:live2d_viewer/providers/model_provider.dart';
+import 'package:live2d_viewer/providers/motion_library_provider.dart';
 import 'package:live2d_viewer/providers/renderer_provider.dart';
 import 'package:live2d_viewer/src/rust/render/frame_driver.dart';
 import 'package:live2d_viewer/src/rust/render/texture_export.dart';
 import 'package:live2d_viewer/widgets/error_banner.dart';
+
+import 'support/empty_motion_library_repository.dart';
 
 /// Fake [RendererApi] with controllable behavior for viewer page tests.
 class _FakeRendererApi implements RendererApi {
@@ -42,14 +45,36 @@ class _FakeRendererApi implements RendererApi {
   Future<void> initialize() async {}
 
   @override
-  Future<ModelLoadResult> loadModel(String path) async {
+  Future<ModelLoadResult> loadModel(
+    String path, {
+    List<MotionGroupInput> importedMotions = const [],
+  }) async {
     if (loadCompleter != null) {
       await loadCompleter!.future;
     }
     if (shouldThrow) {
       throw StateError('renderer boom');
     }
-    return ModelLoadResult(motionGroups: motionGroups);
+    final importedNames = importedMotions.map((g) => g.name).toList();
+    return ModelLoadResult(
+      motionGroups: [...motionGroups, ...importedNames],
+      importedMotionGroups: importedNames,
+    );
+  }
+
+  @override
+  Future<MotionGroupsResult> replaceImportedMotions(
+    List<MotionGroupInput> importedMotions,
+  ) async {
+    final importedNames = importedMotions.map((g) => g.name).toList();
+    motionGroups = [
+      ...motionGroups.where((g) => !importedNames.contains(g)),
+      ...importedNames,
+    ];
+    return MotionGroupsResult(
+      motionGroups: motionGroups,
+      importedMotionGroups: importedNames,
+    );
   }
 
   @override
@@ -168,6 +193,9 @@ Widget _harness({
 }) {
   final overrides = <Override>[
     rendererApiProvider.overrideWith((_) => rendererApi),
+    motionLibraryRepoProvider.overrideWith(
+      (_) => EmptyMotionLibraryRepository(),
+    ),
     modelRepositoryProvider.overrideWith((_) => _EmptyModelRepository()),
   ];
   if (showFps) {

@@ -9,24 +9,19 @@ import 'package:flutter/material.dart';
 /// and the visible row count equals the number of groups (one row per
 /// group — matching the old per-chip layout).
 ///
-/// Layout modes:
-///   * **scrollable:** wide Windows shell — bounded vertical [ListView]
-///     of full-width rows whose internal scroll never exceeds
-///     [maxHeight] so sibling controls (Reset / Zoom / Tap) stay
-///     anchored on screen.
-///   * **wrapping:** narrow phone layout — free-form [Wrap] of equal
-///     width row tiles, no height bound.
-///
-/// Collapse / expand:
-///   * The header row shows a chevron button that toggles
-///     [MotionPanelState.expanded] via [onExpandToggle]. When
-///     collapsed the list shrinks to a single stub line so gestures
-///     remain visible. The transition is animated via [AnimatedSize].
+/// Imported groups can additionally expose rename/delete actions. When
+/// [onImport] is provided the panel stays visible even with zero groups so
+/// users can import a motion into a model that has none.
 class MotionPanel extends StatefulWidget {
   const MotionPanel({
     super.key,
     required this.groups,
     required this.onTap,
+    this.importedGroups = const {},
+    this.onImport,
+    this.onRename,
+    this.onDelete,
+    this.isImporting = false,
     this.scrollable = false,
     this.expand = false,
     this.maxHeight = 220,
@@ -36,6 +31,20 @@ class MotionPanel extends StatefulWidget {
 
   final List<String> groups;
   final void Function(String groupId) onTap;
+
+  /// Group names that came from the app-private motion library.
+  final Set<String> importedGroups;
+
+  /// Opens the motion import flow. Null disables the import button.
+  final VoidCallback? onImport;
+
+  /// Rename/delete actions are shown only for imported groups when set.
+  final ValueChanged<String>? onRename;
+  final ValueChanged<String>? onDelete;
+
+  /// Shows a spinner in place of the import icon while a picker/import is
+  /// active.
+  final bool isImporting;
 
   /// When `true`, the rows render inside a height-bounded vertical
   /// [ListView]. When `false`, the rows wrap horizontally.
@@ -83,16 +92,15 @@ class MotionPanelState extends State<MotionPanel> {
 
   /// Build a single equally-sized motion row.
   ///
-  /// Implementation note: this used to be an `ActionChip` wrapped in
-  /// `SizedBox(width: double.infinity)`. `ActionChip` sizes to its
-  /// label, so the chip background only extended over the label width
-  /// even though the SizedBox forced the row's outer cell to fill the
-  /// panel — adjacent rows of different label lengths ended up looking
-  /// uneven. We now render a real Material tap target that fills the
-  /// full row width and centers the label horizontally, so every row
-  /// has the same visible width and the same hit area.
+  /// Built-in groups keep the centered label. Imported groups get a compact
+  /// badge and an overflow menu with Rename/Delete so the model's own
+  /// motion list stays untouched and simple.
   Widget _buildRow(BuildContext context, String label) {
     final scheme = Theme.of(context).colorScheme;
+    final imported = widget.importedGroups.contains(label);
+    final hasMenu =
+        imported && (widget.onRename != null || widget.onDelete != null);
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: SizedBox(
@@ -104,16 +112,57 @@ class MotionPanelState extends State<MotionPanel> {
             borderRadius: BorderRadius.circular(8),
             onTap: () => widget.onTap(label),
             child: Container(
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  color: scheme.onSecondaryContainer,
-                ),
+              alignment: imported ? Alignment.centerLeft : Alignment.center,
+              padding: EdgeInsets.fromLTRB(16, 4, hasMenu ? 4 : 16, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      label,
+                      textAlign: imported ? TextAlign.start : TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: scheme.onSecondaryContainer,
+                      ),
+                    ),
+                  ),
+                  if (imported) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      'imported',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: scheme.onSecondaryContainer.withValues(
+                          alpha: 0.65,
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (hasMenu)
+                    PopupMenuButton<String>(
+                      tooltip: 'Imported motion actions',
+                      icon: const Icon(Icons.more_vert, size: 20),
+                      onSelected: (value) {
+                        if (value == 'rename') {
+                          widget.onRename?.call(label);
+                        } else if (value == 'delete') {
+                          widget.onDelete?.call(label);
+                        }
+                      },
+                      itemBuilder: (context) => [
+                        if (widget.onRename != null)
+                          const PopupMenuItem(
+                            value: 'rename',
+                            child: Text('Rename'),
+                          ),
+                        if (widget.onDelete != null)
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: Text('Delete'),
+                          ),
+                      ],
+                    ),
+                ],
               ),
             ),
           ),
@@ -124,7 +173,7 @@ class MotionPanelState extends State<MotionPanel> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.groups.isEmpty) {
+    if (widget.groups.isEmpty && widget.onImport == null) {
       return const SizedBox.shrink();
     }
 
@@ -155,6 +204,16 @@ class MotionPanelState extends State<MotionPanel> {
       ),
     );
 
+    final emptyBody = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+      child: Text(
+        'No motions yet. Import a .motion3.json file to add one.',
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+
     if (widget.expand && widget.scrollable) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -162,14 +221,16 @@ class MotionPanelState extends State<MotionPanel> {
           _buildHeader(context),
           if (_expanded)
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: ListView(
-                  physics: const ClampingScrollPhysics(),
-                  padding: EdgeInsets.zero,
-                  children: rows,
-                ),
-              ),
+              child: widget.groups.isEmpty
+                  ? emptyBody
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: ListView(
+                        physics: const ClampingScrollPhysics(),
+                        padding: EdgeInsets.zero,
+                        children: rows,
+                      ),
+                    ),
             )
           else
             collapsedStub,
@@ -180,26 +241,30 @@ class MotionPanelState extends State<MotionPanel> {
     final expandedBody = widget.scrollable
         ? Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: widget.maxHeight),
-              child: ListView(
-                shrinkWrap: true,
-                physics: const ClampingScrollPhysics(),
-                padding: EdgeInsets.zero,
-                children: rows,
-              ),
-            ),
+            child: widget.groups.isEmpty
+                ? emptyBody
+                : ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: widget.maxHeight),
+                    child: ListView(
+                      shrinkWrap: true,
+                      physics: const ClampingScrollPhysics(),
+                      padding: EdgeInsets.zero,
+                      children: rows,
+                    ),
+                  ),
           )
         : Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final r in rows)
-                  SizedBox(width: double.infinity, child: r),
-              ],
-            ),
+            child: widget.groups.isEmpty
+                ? emptyBody
+                : Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final r in rows)
+                        SizedBox(width: double.infinity, child: r),
+                    ],
+                  ),
           );
 
     return AnimatedSize(
@@ -224,15 +289,25 @@ class MotionPanelState extends State<MotionPanel> {
         children: [
           const Icon(Icons.play_circle_outline, size: 18),
           const SizedBox(width: 6),
-          Text('Motions', style: theme.textTheme.labelLarge),
-          const Spacer(),
           Text(
-            '${widget.groups.length}',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+            'Motions (${widget.groups.length})',
+            style: theme.textTheme.labelLarge,
           ),
-          const SizedBox(width: 4),
+          const Spacer(),
+          if (widget.onImport != null) ...[
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: 'Import motions',
+              icon: widget.isImporting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.file_upload_outlined, size: 20),
+              onPressed: widget.isImporting ? null : widget.onImport,
+            ),
+          ],
           IconButton(
             tooltip: _expanded ? 'Collapse motion list' : 'Expand motion list',
             icon: AnimatedRotation(

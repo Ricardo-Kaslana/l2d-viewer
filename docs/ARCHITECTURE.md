@@ -96,10 +96,14 @@ renderer but differ in where they wait for GPU completion.
 
 ## Settings and model sources
 
-- Settings live in a JSON file under the app support directory and are written
-  with a temp-file rename. Writes are debounced; callers that need durability
-  should await `save()`/`flush()` and handle errors.
-- The app-managed model root is `.../live2d-viewer/models/`.
+- App data lives under `C:\Users\<user>\.l2d-viewer\` on Windows and under
+  the app-private support directory on Android (`app_paths.dart`). Settings are
+  written with a temp-file rename; writes are debounced, and callers that need
+  durability should await `save()`/`flush()` and handle errors.
+- The app-managed model root is `<app-data>/models/`.
+- Imported motions live in `<app-data>/motion-library/v1/<model-key>/` and are
+  passed into `Live2dRenderer::load_model_with_motions`; the model directory is
+  never modified.
 - Remote installs write `live2d-viewer.install-meta/v1` into the extracted
   directory **before** the atomic rename.
 - Custom paths are scanned asynchronously because Android's FUSE storage does

@@ -9,6 +9,12 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Added
 
+- The Viewer can import user-supplied `*.motion3.json` files into a
+  per-model, app-private motion library. Imported motions are validated,
+  stored outside the model directory, persist across restarts, and can be
+  renamed or deleted from the motion panel. Windows app data now lives under
+  `C:\Users\<user>\.l2d-viewer\`; Android keeps using app-private support
+  storage.
 - Viewer keyboard shortcuts now cover reset, zoom, arrow-key panning,
   tap, motion groups 1-9, the FPS overlay, fullscreen no-UI mode, and
   fullscreen. Press F1 or the keyboard icon for the in-app shortcut list.

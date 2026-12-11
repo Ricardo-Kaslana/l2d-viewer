@@ -2,6 +2,7 @@ pub mod device;
 pub mod fit;
 pub mod frame_driver;
 pub mod gesture;
+pub mod motion_import;
 pub mod preflight;
 pub mod renderer;
 pub mod shared_offscreen;

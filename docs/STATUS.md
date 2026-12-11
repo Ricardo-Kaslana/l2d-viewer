@@ -17,6 +17,7 @@
 | Zoom / pan / reset | Working | Viewer gestures and `render_poc` share fit/gesture math. Wheel zoom, drag pan, reset, keyboard shortcuts. |
 | Viewer shortcuts | Working (desktop) | Reset, zoom, arrow pan, tap, motion groups 1-9, FPS, no-UI, fullscreen, and an F1 help dialog. Hardware keyboards on Android are not a tested target. |
 | Motion selection | Working | Motion groups are exposed through FRB; the Viewer lists and triggers groups. |
+| Motion import | Working | User-supplied `*.motion3.json` files are validated (v3, size/curve limits), copied into the app-private motion library, persisted across restarts, and hot-merged into the loaded model without rebuilding GPU resources. Imported groups can be renamed/deleted. |
 | Fullscreen | Working (Windows) | Immersive fullscreen channel, F11/Esc, overlay panel, and a no-UI mode that hides the shell and cursor. Android immersive mode exists; stress testing remains manual. |
 | FPS cap and overlay | Working | Persisted 30/60/120/unlimited cap; optional live FPS overlay. |
 | Local / custom models | Working | Async directory scan, manifest or `model3.json` fallback, custom paths. |
@@ -48,6 +49,8 @@ A green automated run must not be described as GPU or real-model coverage.
 - No automated Windows 60fps long-run, resize cycle, or hover-flicker check.
 - No automated Android rotation/pause-resume stress or release-signing check.
 - No bundled model or redistributable sample model.
+- Motion import only covers `motion3.json`; motion user data and audio cues are
+  ignored.
 - No audio or hit-area integration.
 - No Google Play submission; the all-files storage permission is a policy risk.
 - Remote downloads are unauthenticated beyond HTTPS and the index SHA-256.

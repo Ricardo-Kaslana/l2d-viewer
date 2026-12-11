@@ -7,11 +7,18 @@ import 'error.dart';
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'render/frame_driver.dart';
+import 'render/motion_import.dart';
 import 'render/renderer.dart';
 import 'render/texture_export.dart';
 
 // These functions are ignored because they are not marked as `pub`: `fps_to_frame_micros`, `should_emit_failed`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `drop`
+
+/// Parse a Cubism `motion3.json` payload without modifying the motion library.
+/// Used by the import dialog to show duration/loop/curve metadata and reject
+/// invalid files before anything is written to disk.
+Future<MotionFileInfo> inspectMotion3({required List<int> data}) =>
+    RustLib.instance.api.crateFrbApiInspectMotion3(data: data);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RendererHandle>>
 abstract class RendererHandle implements RustOpaqueInterface {
@@ -44,7 +51,10 @@ abstract class RendererHandle implements RustOpaqueInterface {
   /// `Instance of 'HostErrorImpl'` with no message. Load failures are
   /// user-facing (error banner in the Viewer), so the display string
   /// must survive the bridge.
-  Future<ModelInfo> loadModel({required String path});
+  Future<ModelInfo> loadModel({
+    required String path,
+    required List<ImportedMotionGroup> importedMotions,
+  });
 
   // HINT: Make it `#[frb(sync)]` to let it become the default constructor of Dart class.
   static Future<RendererHandle> newInstance({
@@ -77,6 +87,12 @@ abstract class RendererHandle implements RustOpaqueInterface {
   /// rebuilt/dropped. Consumers must `DuplicateHandle` into their own
   /// scope and must never close Rust's original.
   Future<SharedTextureHandle> renderToTexture();
+
+  /// Replace only the imported motion groups on the current model. This is
+  /// the hot path after import/rename/delete: no GPU resources are rebuilt.
+  Future<MotionGroupsSnapshot> replaceImportedMotions({
+    required List<ImportedMotionGroup> importedMotions,
+  });
 
   Future<void> resetGesture();
 

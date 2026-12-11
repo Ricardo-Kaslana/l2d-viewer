@@ -10,8 +10,11 @@ import 'package:live2d_viewer/data/settings_repo.dart';
 import 'package:live2d_viewer/pages/home_page.dart';
 import 'package:live2d_viewer/pages/viewer_page.dart';
 import 'package:live2d_viewer/providers/model_provider.dart';
+import 'package:live2d_viewer/providers/motion_library_provider.dart';
 import 'package:live2d_viewer/providers/renderer_provider.dart';
 import 'package:live2d_viewer/src/rust/render/frame_driver.dart';
+
+import 'support/empty_motion_library_repository.dart';
 
 class _FakeRendererApi implements RendererApi {
   int resetCalls = 0;
@@ -23,8 +26,27 @@ class _FakeRendererApi implements RendererApi {
   @override
   Future<void> initialize() async {}
   @override
-  Future<ModelLoadResult> loadModel(String path) async =>
-      ModelLoadResult(motionGroups: ['Idle', 'Wave']);
+  Future<ModelLoadResult> loadModel(
+    String path, {
+    List<MotionGroupInput> importedMotions = const [],
+  }) async => ModelLoadResult(
+    motionGroups: [
+      ...['Idle', 'Wave'],
+      ...importedMotions.map((group) => group.name),
+    ],
+    importedMotionGroups: importedMotions.map((group) => group.name).toList(),
+  );
+  @override
+  Future<MotionGroupsResult> replaceImportedMotions(
+    List<MotionGroupInput> importedMotions,
+  ) async => MotionGroupsResult(
+    motionGroups: [
+      'Idle',
+      'Wave',
+      ...importedMotions.map((group) => group.name),
+    ],
+    importedMotionGroups: importedMotions.map((group) => group.name).toList(),
+  );
   @override
   Future<void> triggerMotion(String group) async {
     triggeredMotions.add(group);
@@ -123,6 +145,9 @@ void main() {
     return ProviderScope(
       overrides: [
         rendererApiProvider.overrideWith((_) => api),
+        motionLibraryRepoProvider.overrideWith(
+          (_) => EmptyMotionLibraryRepository(),
+        ),
         modelRepositoryProvider.overrideWith((_) => _EmptyModelRepository()),
         modelProvider.overrideWith(
           (_) => _PreSelectedModelNotifier(
@@ -141,6 +166,9 @@ void main() {
     return ProviderScope(
       overrides: [
         rendererApiProvider.overrideWith((_) => _FakeRendererApi()),
+        motionLibraryRepoProvider.overrideWith(
+          (_) => EmptyMotionLibraryRepository(),
+        ),
         modelRepositoryProvider.overrideWith((_) => _EmptyModelRepository()),
         settingsRepoProvider.overrideWith((_) async => SettingsRepo.empty()),
       ],
