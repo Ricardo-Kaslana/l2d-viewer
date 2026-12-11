@@ -1,10 +1,10 @@
 # Project Status
 
-- **Snapshot:** 2026-11-02, version 0.2.1
+- **Snapshot:** 2026-12-11, version 0.2.1+5
 - **Basis:** current source tree and tests. Historical plans are not treated as
   evidence of completion.
-- **Stage:** MVP with working Windows and Android rendering; not a store-ready
-  release.
+- **Stage:** MVP with working Windows and Android rendering and a
+  corpus-verified model runtime; not a store-ready release.
 
 ## Capability matrix
 
@@ -13,21 +13,24 @@
 | Windows render path | Working | Rust/wgpu renders to a D3D12 shared texture and Flutter displays it via `Texture`. Manually verified on a discrete NVIDIA GPU. |
 | Android render path | Working | wgpu Vulkan renders to a Flutter `SurfaceTexture` via `ANativeWindow`. Manually verified on a Mali GPU / Android 10 device. |
 | Rust model runtime | Working | Cubism-compatible parsing, motions, physics, clipping masks, and pose handling use the vendored Mocari 0.4.2 patch set (six patches). The asset-gated gate ran on 2026-12-11 against a 248-model library: eight ignored host tests pass and every model loads. The upgrade itself was verified model-less, and manual GPU/Android checks remain pending. |
-| Two-pass rendering | Working | Mask pass before model pass; clipping semantics preserved by Mocari. |
+| Render pipeline | Working | Mask pass runs before the model; offscreen layers composite inside Mocari's `WgpuModelRenderer`; one copy into the shared texture preserves the ANGLE sampling invariant. |
 | Zoom / pan / reset | Working | Viewer gestures and `render_poc` share fit/gesture math. Wheel zoom, drag pan, reset, keyboard shortcuts. |
+| Pointer-driven gaze | Working | Hovering or dragging on the render surface aims the head and eyes through `LookAt::set_target`, eased and clamped to the model's gaze range. Coordinates are normalized against the surface, so resize, zoom, and pan do not skew the target; leaving the surface recentres it, and touch keeps the last gaze after release. |
 | Viewer shortcuts | Working (desktop) | Reset, zoom, arrow pan, tap, motion groups 1-9, FPS, no-UI, fullscreen, and an F1 help dialog. Hardware keyboards on Android are not a tested target. |
 | Motion selection | Working | Motion groups are exposed through FRB; the Viewer lists and triggers groups. Playback uses Mocari's `MotionManager` (priority + crossfade) and the idle group resumes after a triggered motion finishes. |
-| Idle animation | Working | Mocari's `ModelAnimator` runs eye-blink and breathing every frame, and the gaze follows the pointer (hover, or touch drag). Leaving the surface recentres it. No lip-sync input from the app yet. |
-| Parameter panel | Working (manual verification pending) | The control sheet lists every parameter with its model range, current value, and effective repeat flag. Sliders pin a parameter through Mocari's override hook, which survives the animator's per-frame reset (overrides apply after the controllers and before physics). Pins, repeat overrides, and the model-wide repeat mode are released by "reset all". Needs a licensed model to confirm the visual result. |
+| Idle animation | Working | Mocari's `ModelAnimator` runs eye-blink, breathing, expression, look-at, and physics every frame. No lip-sync input from the app yet. |
+| Parameter panel | Working (visual confirmation pending) | The control sheet lists every parameter with its model range, current value, and effective repeat flag. Sliders pin a parameter through Mocari's override hook, which survives the animator's per-frame reset (overrides apply after the controllers and before physics). Pins, repeat overrides, and the model-wide repeat mode are released by "reset all". The override round trip runs against a licensed model in the ignored suite; confirming the visual result under blink, gaze, and physics is still manual. |
+| Model compatibility | Working (local corpus) | 248 of 248 models in a local AzurLane library load and render offscreen frames (`cargo run -p mocari_host --release --example sweep_models`, 2026-12-11). The single gap, a degenerate glue entry, is fixed by vendored patch `0006`. Other libraries and paid samples are untested. |
+| Local real-model testing | Working | Ignored tests resolve a licensed model from a git-ignored `test-models.json` (`directory`, optional `model`/`stress`) or from `L2D_TEST_MODEL` / `L2D_STRESS_MODELS`. `--example test_models` prints the resolved paths and `--example sweep_models` checks a whole library. |
 | Motion import | Working | User-supplied `*.motion3.json` files are validated (v3, size/curve limits), copied into the app-private motion library, persisted across restarts, and hot-merged into the loaded model without rebuilding GPU resources. Imported groups can be renamed/deleted. |
 | Fullscreen | Working (Windows) | Immersive fullscreen channel, F11/Esc, overlay panel, and a no-UI mode that hides the shell and cursor. Android immersive mode exists; stress testing remains manual. |
 | FPS cap and overlay | Working | Persisted 30/60/120/unlimited cap; optional live FPS overlay. |
 | Desktop CJK text | Working | The Windows theme pins Microsoft YaHei instead of Segoe UI plus a system CJK fallback. `app/test/app_theme_test.dart` covers plain text and Material components that replace `DefaultTextStyle`. |
 | Local / custom models | Working | Async directory scan, manifest or `model3.json` fallback, custom paths. |
-| Model compatibility | Working (local corpus) | 248 of 248 models in a local AzurLane library load and render one offscreen frame (`cargo run -p mocari_host --release --example sweep_models`, 2026-12-11). The single gap, a degenerate glue entry, is fixed by vendored patch `0006`. Other libraries and paid samples are untested. |
 | Remote model catalogs | Working | `pkg-index/v1`, SHA-256, size limits, traversal/zip-bomb rejection, atomic install, delete flow. |
 | Storage permission | Optional | Broad Android storage access is requested only for custom external paths. |
-| Audio | Not implemented | No audio dependency or playback path. |
+| Audio | Not implemented | No audio dependency or playback path, and therefore no lip-sync input. |
+| Motion events | Not implemented | Mocari exposes motion start/finish and user-data events; the host does not consume them yet. |
 | Hit-area input | Partial | Rust hit-test helper exists; Flutter does not map taps to model hit areas. |
 | Release signing | Optional | `app/android/key.properties` enables release signing; otherwise builds remain debug-signed. |
 | GPU/device automation | Not covered | GitHub-hosted runners have no GPU; long-run and real-device checks are manual. |
@@ -42,21 +45,37 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test -p mocari_host --example render_poc
 cargo test --manifest-path third_party/mocari/Cargo.toml --lib
+bash scripts/vendor-mocari.sh --verify
 cd app && flutter analyze && flutter test
 ```
 
 Asset-dependent tests are explicitly ignored and require a licensed model,
-configured through the git-ignored `test-models.json` or `L2D_TEST_MODEL`.
-A green automated run must not be described as GPU or real-model coverage.
+configured through the git-ignored `test-models.json` or `L2D_TEST_MODEL`. A
+green automated run must not be described as GPU or real-model coverage; the
+corpus sweep renders offscreen and is not a device check either.
+
+```bash
+cargo test --workspace -- --ignored
+cargo run -p mocari_host --release --example sweep_models
+```
 
 ## Known gaps
 
 - No automated Windows 60fps long-run, resize cycle, or hover-flicker check.
 - No automated Android rotation/pause-resume stress or release-signing check.
-- No bundled model or redistributable sample model.
-- Motion import only covers `motion3.json`; motion user data and audio cues are
-  ignored.
-- No audio or hit-area integration.
+- No bundled model or redistributable sample model, so GPU, real-model, and
+  device coverage stays manual.
+- The parameter panel and the pointer-driven gaze still need a human visual
+  pass in the app (pins under blink, gaze, and physics; gaze feel).
+- Vendored patch `0006` was verified by an offscreen corpus sweep, not in the
+  Windows viewer or on Android; record both before a release tag.
+- Vendored patches `0005` and `0006` are still `local-only`; open upstream
+  issues or keep the audited series (`docs/VENDORING.md`).
+- Lip sync and motion events are unexposed, which also leaves motion sound cues
+  and motion user data unused.
+- Motion import only covers `motion3.json`; `motion3.json` user data and audio
+  cues are ignored.
+- No hit-area integration: taps do not open hit areas or trigger mapped motions.
 - No Google Play submission; the all-files storage permission is a policy risk.
 - Remote downloads are unauthenticated beyond HTTPS and the index SHA-256.
 - The vendored Mocari patch must be re-validated on every upstream upgrade; it is
@@ -65,8 +84,13 @@ A green automated run must not be described as GPU or real-model coverage.
 
 ## Next milestones
 
-1. Real-device Android lifecycle stress and Windows 60fps/resize regression.
-2. Hit-area input and motion mapping.
-3. Audio playback.
-4. Optional signed release pipeline with documented keystore ownership.
-5. Upstream the Mocari behavior fixes or maintain an auditable patch set.
+1. Human verification pass with a licensed model on Windows (D3D12) and Android
+   (Vulkan): parameter pins, pointer gaze, offscreen compositing, resize and
+   frame pacing. Record it before the next tag.
+2. Lip sync and motion events: feed audio amplitude and consume start/finish and
+   user-data cues.
+3. Upstream the Mocari behavior fixes (`0005`, `0006`) or keep the audited patch
+   series as the long-term record.
+4. Hit-area input and motion mapping.
+5. Real-device Android lifecycle stress, Windows 60fps/resize regression, and an
+   optional signed release pipeline with documented keystore ownership.
