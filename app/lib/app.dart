@@ -6,6 +6,7 @@ import 'pages/home_page.dart';
 import 'pages/library_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/viewer_page.dart';
+import 'theme/app_theme.dart';
 
 final routeObserver = RouteObserver<ModalRoute<void>>();
 
@@ -16,7 +17,7 @@ class Live2DViewerApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return MaterialApp(
       title: 'Live2D Viewer',
-      theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.indigo),
+      theme: AppTheme.light(),
       initialRoute: '/',
       navigatorObservers: [routeObserver],
       routes: {

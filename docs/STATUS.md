@@ -20,6 +20,7 @@
 | Motion import | Working | User-supplied `*.motion3.json` files are validated (v3, size/curve limits), copied into the app-private motion library, persisted across restarts, and hot-merged into the loaded model without rebuilding GPU resources. Imported groups can be renamed/deleted. |
 | Fullscreen | Working (Windows) | Immersive fullscreen channel, F11/Esc, overlay panel, and a no-UI mode that hides the shell and cursor. Android immersive mode exists; stress testing remains manual. |
 | FPS cap and overlay | Working | Persisted 30/60/120/unlimited cap; optional live FPS overlay. |
+| Desktop CJK text | Working | The Windows theme pins Microsoft YaHei instead of Segoe UI plus a system CJK fallback. `app/test/app_theme_test.dart` covers plain text and Material components that replace `DefaultTextStyle`. |
 | Local / custom models | Working | Async directory scan, manifest or `model3.json` fallback, custom paths. |
 | Remote model catalogs | Working | `pkg-index/v1`, SHA-256, size limits, traversal/zip-bomb rejection, atomic install, delete flow. |
 | Storage permission | Optional | Broad Android storage access is requested only for custom external paths. |

@@ -160,6 +160,10 @@ Before claiming a rendering change is verified, run the applicable checks:
    F11/Esc, and F1. Confirm one-shot toggles do not repeat and shortcut
    actions are disabled when no model is loaded.
 6. Model switch/reload several times without a process exit.
+7. Load a model or motion group whose name contains Chinese characters and
+   confirm the CJK text has the same weight and stroke shape as the Latin text
+   in the same list, menu, snack bar, and dialog. Widget tests cannot check
+   real font rendering because the test environment substitutes a test font.
 
 ### Android
 

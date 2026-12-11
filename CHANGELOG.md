@@ -27,6 +27,10 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Fixed
 
+- On Windows, UI text now uses Microsoft YaHei instead of Segoe UI plus a
+  system CJK fallback. Chinese model, motion, and package names no longer
+  render with a different weight or glyph shape from the Latin text in the
+  same label. Android keeps its platform font.
 - The Windows fullscreen viewer's hover sidebar now uses the app's themed
   surface color instead of a black overlay, matching the wide layout and the
   rest of the app.
