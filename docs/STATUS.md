@@ -17,7 +17,7 @@
 | Zoom / pan / reset | Working | Viewer gestures and `render_poc` share fit/gesture math. Wheel zoom, drag pan, reset, keyboard shortcuts. |
 | Viewer shortcuts | Working (desktop) | Reset, zoom, arrow pan, tap, motion groups 1-9, FPS, no-UI, fullscreen, and an F1 help dialog. Hardware keyboards on Android are not a tested target. |
 | Motion selection | Working | Motion groups are exposed through FRB; the Viewer lists and triggers groups. Playback uses Mocari's `MotionManager` (priority + crossfade) and the idle group resumes after a triggered motion finishes. |
-| Idle animation | Working | Mocari's `ModelAnimator` runs eye-blink and breathing every frame; look-at is centred until a pointer target is wired. No look-at/lip-sync input from the app yet. |
+| Idle animation | Working | Mocari's `ModelAnimator` runs eye-blink and breathing every frame, and the gaze follows the pointer (hover, or touch drag). Leaving the surface recentres it. No lip-sync input from the app yet. |
 | Motion import | Working | User-supplied `*.motion3.json` files are validated (v3, size/curve limits), copied into the app-private motion library, persisted across restarts, and hot-merged into the loaded model without rebuilding GPU resources. Imported groups can be renamed/deleted. |
 | Fullscreen | Working (Windows) | Immersive fullscreen channel, F11/Esc, overlay panel, and a no-UI mode that hides the shell and cursor. Android immersive mode exists; stress testing remains manual. |
 | FPS cap and overlay | Working | Persisted 30/60/120/unlimited cap; optional live FPS overlay. |

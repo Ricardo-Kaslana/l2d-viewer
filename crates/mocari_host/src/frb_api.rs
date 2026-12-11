@@ -10,6 +10,7 @@ use crate::frb_generated::StreamSink;
 use crate::render::device::RenderContext;
 use crate::render::frame_driver::{FrameDriver, FrameEvent};
 use crate::render::gesture::GestureSlot;
+use crate::render::look_at::LookAtSlot;
 use crate::render::motion_import::{
     inspect_motion3 as inspect_motion3_bytes, ImportedMotionGroup, MotionFileInfo,
 };
@@ -49,6 +50,10 @@ pub struct RendererHandle {
     /// `render_to_texture` mutex hold. The render loop reads from this
     /// slot briefly inside `update_composite_transform`.
     gesture: Arc<Mutex<GestureSlot>>,
+    /// Shared look-at target — the same `Arc<Mutex<LookAtSlot>>` stored on the
+    /// renderer. Pointer moves arrive at the hover rate, so they lock only
+    /// this slot; the frame loop copies the target out once per frame.
+    look_at: Arc<Mutex<LookAtSlot>>,
     /// Stop flag shared with the `start_frame_loop` worker thread.
     /// Cleared by `start_frame_loop`, set by `stop_frame_loop`.
     frame_loop_stop: Arc<AtomicBool>,
@@ -70,9 +75,11 @@ impl RendererHandle {
         // Clone the gesture Arc before moving the renderer into its own
         // Arc<Mutex<_>>. Both then point at the same GestureSlot.
         let gesture = renderer.gesture.clone();
+        let look_at = renderer.look_at.clone();
         Self {
             renderer: Arc::new(Mutex::new(renderer)),
             gesture,
+            look_at,
             frame_loop_stop: Arc::new(AtomicBool::new(false)),
             frame_loop_thread: Mutex::new(None),
             target_frame_micros: Arc::new(AtomicU32::new(16_666)),
@@ -171,6 +178,47 @@ impl RendererHandle {
             .as_ref()
             .ok_or(HostError::Render(RenderErrorKind::SurfaceInvalid))?;
         Ok(offscreen.texture_export_handle())
+    }
+
+    /// Aim the model's gaze at a pointer position inside a `surface_w` x
+    /// `surface_h` region.
+    ///
+    /// The widget supplies widget-local coordinates; only their ratio to the
+    /// surface size matters, so logical and physical pixels are equivalent as
+    /// long as one caller uses one space consistently. The position is
+    /// normalized to Mocari's `[-1, 1]` look-at space (centre origin, positive
+    /// Y up) and clamped, so a drag that leaves the widget pins the gaze at
+    /// the limit.
+    ///
+    /// Locks only the look-at slot, never the renderer mutex, so hover-rate
+    /// calls cannot queue behind a render frame. A zero-sized surface is
+    /// ignored (nothing to normalize against) and keeps the previous target.
+    pub fn set_look_at(
+        &self,
+        x: f32,
+        y: f32,
+        surface_w: u32,
+        surface_h: u32,
+    ) -> Result<(), HostError> {
+        let mut slot = self.look_at.lock().unwrap_or_else(|e| {
+            log::warn!("[live2d] set_look_at: recovering from poisoned mutex");
+            e.into_inner()
+        });
+        slot.set_pointer(x, y, surface_w, surface_h);
+        Ok(())
+    }
+
+    /// Return the gaze to the surface centre. Used when the pointer leaves the
+    /// render surface, where there is no position to normalize.
+    pub fn clear_look_at(&self) -> Result<(), HostError> {
+        self.look_at
+            .lock()
+            .unwrap_or_else(|e| {
+                log::warn!("[live2d] clear_look_at: recovering from poisoned mutex");
+                e.into_inner()
+            })
+            .reset();
+        Ok(())
     }
 
     pub fn tap(&self) -> Result<(), HostError> {

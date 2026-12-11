@@ -24,6 +24,11 @@ The project intends to use semantic versioning for tagged releases.
   the hover sidebar to hide the navigation rail, viewer header, badges, hover
   hot zone, and mouse cursor so only the model remains. Press Esc or click the
   model to restore the UI; Esc again leaves fullscreen.
+- The model's gaze now follows the pointer. Hovering the render surface (or
+  dragging a finger across it) aims the model's head and eyes at that position;
+  the movement is eased, clamped to the model's gaze range, and recentres when
+  the pointer leaves the surface. Positions are normalized against the surface,
+  so window resizing, zoom, and pan do not skew the target.
 
 ### Fixed
 
@@ -47,8 +52,8 @@ The project intends to use semantic versioning for tagged releases.
 - Model playback now uses Mocari's motion manager and animator: motions
   crossfade by priority, the idle group resumes after a triggered motion
   finishes, and eye-blink and breathing controllers run continuously. The
-  animator also carries a look-at controller that stays centred until the host
-  feeds it a pointer target. Parameters are re-evaluated from model defaults
+  animator's look-at controller is driven by the pointer (see Added).
+  Parameters are re-evaluated from model defaults
   every frame, which is the Cubism update order; the Viewer exposes no manual
   parameter controls, so nothing a user set is lost.
 - The vendored Mocari runtime moved from 0.4.0 to 0.4.2. Upstream now provides

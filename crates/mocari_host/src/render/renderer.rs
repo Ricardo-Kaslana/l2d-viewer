@@ -22,6 +22,7 @@ use crate::error::{HostError, LoadErrorKind, RenderErrorKind};
 use crate::render::device::{RenderContext, DEFAULT_FORMAT};
 use crate::render::fit::{fit_model_matrix, fit_model_scales, model_bounds};
 use crate::render::gesture::GestureSlot;
+use crate::render::look_at::LookAtSlot;
 use crate::render::motion_import::{load_group_motions, normalize_group_name, ImportedMotionGroup};
 use crate::render::shared_offscreen::SharedOffscreenTexture;
 
@@ -55,6 +56,12 @@ pub struct Live2dRenderer {
     /// gesture updates from the full `render_to_texture` mutex hold that
     /// caused drag input to stall behind every render frame.
     pub(crate) gesture: Arc<Mutex<GestureSlot>>,
+    /// Latest pointer-driven gaze target, shared with the FRB control
+    /// surface through the same `Arc<Mutex<..>>`. Pointer samples arrive at
+    /// the hover rate, so they must not queue behind the 60Hz renderer
+    /// mutex; `update_frame` copies the target out once per frame. See
+    /// `render::look_at`.
+    pub(crate) look_at: Arc<Mutex<LookAtSlot>>,
     pub(crate) offscreen_texture: Option<SharedOffscreenTexture>,
     /// Explicit offscreen size used by `render_to_texture` when there
     /// is no surface (headless). When `Some`, it takes precedence over
@@ -152,6 +159,7 @@ impl Live2dRenderer {
             renderer,
             stage: None,
             gesture: Arc::new(Mutex::new(GestureSlot::new())),
+            look_at: Arc::new(Mutex::new(LookAtSlot::new())),
             offscreen_texture: None,
             offscreen_size: None,
             last_frame_time: None,
@@ -331,6 +339,12 @@ impl Live2dRenderer {
             if let Ok(mut g) = self.gesture.lock() {
                 g.update_fit(stage.fit_scale_x, stage.fit_scale_y, stage.fit_center);
             }
+        }
+        // A new model starts with a centred gaze: the previous model's target
+        // says nothing about this one, and no pointer sample is guaranteed
+        // until the next hover.
+        if let Ok(mut target) = self.look_at.lock() {
+            target.reset();
         }
 
         Ok(ModelInfo {
@@ -549,10 +563,26 @@ impl Live2dRenderer {
 
     /// Advance motion, physics, and deformable meshes, then update GPU buffers.
     fn update_frame(&mut self, dt: f32) -> Result<(), HostError> {
+        // Copy the pointer target out of the shared slot before borrowing the
+        // stage. The control surface only holds this lock for a scalar write,
+        // so this never waits on a frame; the reverse direction (pointer input
+        // waiting on the renderer mutex) is what `render::look_at` avoids.
+        let look_at_target = self
+            .look_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .target();
         let stage = self
             .stage
             .as_mut()
             .ok_or(HostError::Render(RenderErrorKind::NoModel))?;
+
+        // Feed the gaze before the animator runs so this frame uses the
+        // freshest pointer sample. Models without the standard angle/eyeball
+        // parameter groups have no `LookAt` controller and ignore it.
+        if let Some(look_at) = stage.animator.look_at.as_mut() {
+            look_at.set_target(look_at_target[0], look_at_target[1]);
+        }
 
         // Mocari's animator owns the ordered update sequence: reset to model
         // defaults, apply queued motions, run the procedural controllers (eye

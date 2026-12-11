@@ -179,8 +179,10 @@ this tree as ours, new crate as theirs) with line endings normalized.
 
 0.4.2 also ships parameter repeat flags that the host does not expose yet;
 blend shapes are evaluated inside the mesh build, offscreen compositing is used
-by the renderer, and the motion manager drives playback through
-`ModelAnimator`.
+by the renderer, the motion manager drives playback through `ModelAnimator`,
+and the host feeds `LookAt::set_target` with normalized pointer positions
+(`crates/mocari_host/src/render/look_at.rs`). Lip sync and motion events remain
+unexposed, and nothing here needs a vendor patch.
 
 ## Upgrading
 

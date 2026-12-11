@@ -78,6 +78,17 @@ class _FakeRendererApi implements RendererApi {
 
   @override
   Future<void> panEnd() async {}
+
+  @override
+  Future<void> setLookAt(
+    double x,
+    double y,
+    int surfaceW,
+    int surfaceH,
+  ) async {}
+
+  @override
+  Future<void> clearLookAt() async {}
   @override
   Future<void> resize(int width, int height) async {}
   @override

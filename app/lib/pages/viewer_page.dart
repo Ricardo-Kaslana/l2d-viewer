@@ -1841,6 +1841,24 @@ class _TextureLeafState extends State<_TextureLeaf> {
   int? _cachedTextureId;
   double _lastScale = 1.0;
 
+  /// Forward a widget-local pointer position to the renderer's look-at
+  /// controller.
+  ///
+  /// Position and size share the same space (logical pixels): Rust only uses
+  /// their ratio, so `devicePixelRatio` never enters the math and HiDPI
+  /// layouts behave identically.
+  void _sendLookAt(Offset local, double width, double height) {
+    if (width <= 0 || height <= 0) return;
+    unawaited(
+      widget.notifier.setLookAt(
+        local.dx,
+        local.dy,
+        width.round(),
+        height.round(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
@@ -1861,29 +1879,43 @@ class _TextureLeafState extends State<_TextureLeaf> {
             );
           }
 
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onTap,
-            onScaleStart: (_) {
-              _lastScale = 1.0;
-              widget.notifier.panStart();
-            },
-            onScaleUpdate: (details) {
-              if (details.scale != 1.0) {
-                final incremental = details.scale / _lastScale;
-                widget.notifier.zoom(incremental);
-                _lastScale = details.scale;
-              }
-              widget.notifier.panDelta(
-                details.focalPointDelta.dx,
-                details.focalPointDelta.dy,
-                (w * pixelRatio).round(),
-                (h * pixelRatio).round(),
-              );
-            },
-            onScaleEnd: (_) => widget.notifier.panEnd(),
-            onDoubleTap: () => widget.notifier.resetGesture(),
-            child: SizedBox(width: w, height: h, child: _cachedTexture),
+          return MouseRegion(
+            // The pointer left the surface: recentre the gaze instead of
+            // leaving the model staring at wherever the cursor exited.
+            onExit: (_) => widget.notifier.clearLookAt(),
+            child: Listener(
+              // Gaze follows the pointer: hover for mouse/trackpad, down/move
+              // for touch. The Listener sits outside the GestureDetector so it
+              // observes the raw events without competing in the gesture arena
+              // — pan, zoom and tap keep working unchanged.
+              onPointerHover: (event) => _sendLookAt(event.localPosition, w, h),
+              onPointerDown: (event) => _sendLookAt(event.localPosition, w, h),
+              onPointerMove: (event) => _sendLookAt(event.localPosition, w, h),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onTap,
+                onScaleStart: (_) {
+                  _lastScale = 1.0;
+                  widget.notifier.panStart();
+                },
+                onScaleUpdate: (details) {
+                  if (details.scale != 1.0) {
+                    final incremental = details.scale / _lastScale;
+                    widget.notifier.zoom(incremental);
+                    _lastScale = details.scale;
+                  }
+                  widget.notifier.panDelta(
+                    details.focalPointDelta.dx,
+                    details.focalPointDelta.dy,
+                    (w * pixelRatio).round(),
+                    (h * pixelRatio).round(),
+                  );
+                },
+                onScaleEnd: (_) => widget.notifier.panEnd(),
+                onDoubleTap: () => widget.notifier.resetGesture(),
+                child: SizedBox(width: w, height: h, child: _cachedTexture),
+              ),
+            ),
           );
         },
       ),

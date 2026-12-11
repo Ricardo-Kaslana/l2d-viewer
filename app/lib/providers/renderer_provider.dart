@@ -138,6 +138,19 @@ abstract class RendererApi {
   Future<void> panStart();
   Future<void> panDelta(double dx, double dy, int surfaceW, int surfaceH);
   Future<void> panEnd();
+
+  /// Aim the model's gaze at a pointer position inside a [surfaceW] x
+  /// [surfaceH] region.
+  ///
+  /// Position and size are in the same coordinate space (widget-local logical
+  /// pixels); only their ratio matters, because Rust normalizes it to Mocari's
+  /// `[-1, 1]` look-at space (centre origin, positive Y up), clamps it, and
+  /// smooths the movement. A zero-sized region is ignored.
+  Future<void> setLookAt(double x, double y, int surfaceW, int surfaceH);
+
+  /// Return the gaze to the surface centre (the pointer left the surface).
+  Future<void> clearLookAt();
+
   Future<void> resize(int width, int height);
   Future<List<String>> getMotionGroups();
 
@@ -295,6 +308,18 @@ class FrbRendererApi implements RendererApi {
   Future<void> panEnd() async {
     final handle = await _getHandle();
     await handle.panEnd();
+  }
+
+  @override
+  Future<void> setLookAt(double x, double y, int surfaceW, int surfaceH) async {
+    final handle = await _getHandle();
+    await handle.setLookAt(x: x, y: y, surfaceW: surfaceW, surfaceH: surfaceH);
+  }
+
+  @override
+  Future<void> clearLookAt() async {
+    final handle = await _getHandle();
+    await handle.clearLookAt();
   }
 
   @override
@@ -491,6 +516,17 @@ class RendererNotifier extends StateNotifier<RendererState> {
   // multiply into a product and flush as one call.
   double _pendingZoomFactor = 1.0;
   bool _zoomFlushing = false;
+
+  // Look-at coalescing: pointer moves fire at the hover rate (up to ~120Hz),
+  // and only the newest sample matters — unlike pan deltas, samples replace
+  // instead of accumulate. While one FRB call is in flight the pending
+  // command is overwritten, so a burst of hovers costs one bridge round-trip
+  // instead of one per event. `_lookAtClearPending` keeps a pointer-leave
+  // ordered after any in-flight sample, otherwise a late sample could land
+  // after the reset and leave the eyes staring at the last hover position.
+  (double, double, int, int)? _pendingLookAt;
+  bool _lookAtClearPending = false;
+  bool _lookAtFlushing = false;
 
   // FPS measurement: count Updated events per 1-second window and
   // publish the result to state once per second (1 rebuild/s, not 60).
@@ -823,6 +859,50 @@ class RendererNotifier extends StateNotifier<RendererState> {
         status: RendererStatus.error,
         errorMessage: _rendererErrorText(e),
       );
+    }
+  }
+
+  /// Aim the model's gaze at a pointer position inside the render surface.
+  ///
+  /// Latest-wins: while a call is in flight, further samples replace the
+  /// pending one, so the gaze tracks the pointer at the bridge round-trip
+  /// rate rather than the pointer event rate.
+  Future<void> setLookAt(double x, double y, int surfaceW, int surfaceH) {
+    _pendingLookAt = (x, y, surfaceW, surfaceH);
+    _lookAtClearPending = false;
+    if (_lookAtFlushing) return Future<void>.value();
+    return _flushLookAt();
+  }
+
+  /// Return the gaze to the centre — the pointer left the render surface.
+  Future<void> clearLookAt() {
+    _pendingLookAt = null;
+    _lookAtClearPending = true;
+    if (_lookAtFlushing) return Future<void>.value();
+    return _flushLookAt();
+  }
+
+  Future<void> _flushLookAt() async {
+    _lookAtFlushing = true;
+    try {
+      while (_pendingLookAt != null || _lookAtClearPending) {
+        final sample = _pendingLookAt;
+        _lookAtClearPending = false;
+        _pendingLookAt = null;
+        if (sample != null) {
+          final (x, y, surfaceW, surfaceH) = sample;
+          await _api.setLookAt(x, y, surfaceW, surfaceH);
+        } else {
+          await _api.clearLookAt();
+        }
+      }
+    } catch (e) {
+      // Gaze following is cosmetic. A failed bridge call must not flip the
+      // renderer into an error state while the model keeps rendering, but it
+      // must stay observable in the log (AGENTS.md).
+      debugLog('[renderer] look-at update failed: $e');
+    } finally {
+      _lookAtFlushing = false;
     }
   }
 

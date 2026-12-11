@@ -34,6 +34,10 @@ abstract class RendererHandle implements RustOpaqueInterface {
     required int height,
   });
 
+  /// Return the gaze to the surface centre. Used when the pointer leaves the
+  /// render surface, where there is no position to normalize.
+  Future<void> clearLookAt();
+
   /// Detach the current Android rendering surface.
   ///
   /// This method is only functional on Android. On other platforms it
@@ -113,6 +117,26 @@ abstract class RendererHandle implements RustOpaqueInterface {
     required double scaleY,
     required double translateX,
     required double translateY,
+  });
+
+  /// Aim the model's gaze at a pointer position inside a `surface_w` x
+  /// `surface_h` region.
+  ///
+  /// The widget supplies widget-local coordinates; only their ratio to the
+  /// surface size matters, so logical and physical pixels are equivalent as
+  /// long as one caller uses one space consistently. The position is
+  /// normalized to Mocari's `[-1, 1]` look-at space (centre origin, positive
+  /// Y up) and clamped, so a drag that leaves the widget pins the gaze at
+  /// the limit.
+  ///
+  /// Locks only the look-at slot, never the renderer mutex, so hover-rate
+  /// calls cannot queue behind a render frame. A zero-sized surface is
+  /// ignored (nothing to normalize against) and keeps the previous target.
+  Future<void> setLookAt({
+    required double x,
+    required double y,
+    required int surfaceW,
+    required int surfaceH,
   });
 
   /// Set the frame-loop FPS cap. `fps == 0` means unlimited (the worker

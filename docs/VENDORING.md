@@ -416,9 +416,9 @@ Remaining work, in order:
    and Android checks before a release tag (V8). The 0.4.2 port was verified
    model-less.
 3. Wire the remaining 0.4.2 capabilities: parameter repeat flags in the UI,
-   look-at pointer input, lip sync, and motion events (sound cues). Offscreen
-   compositing, blend shapes, the motion manager, and the animator's
-   blink/breath controllers are integrated.
+   lip sync, and motion events (sound cues). Offscreen compositing, blend
+   shapes, the motion manager, the animator's blink/breath/look-at controllers,
+   and pointer-driven gaze are integrated.
 
 ## Appendix A — Mocari facts
 

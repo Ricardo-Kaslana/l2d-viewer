@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -114,6 +115,20 @@ class _FakeRendererApi implements RendererApi {
 
   @override
   Future<void> panEnd() async {}
+
+  /// Look-at samples forwarded by the surface's pointer handlers, in order.
+  final List<(double, double, int, int)> lookAtCalls = [];
+  int clearLookAtCalls = 0;
+
+  @override
+  Future<void> setLookAt(double x, double y, int surfaceW, int surfaceH) async {
+    lookAtCalls.add((x, y, surfaceW, surfaceH));
+  }
+
+  @override
+  Future<void> clearLookAt() async {
+    clearLookAtCalls++;
+  }
 
   @override
   Future<void> resize(int width, int height) async {}
@@ -470,6 +485,64 @@ void main() {
       expect(texture, findsOneWidget);
       final widget = tester.widget<Texture>(texture);
       expect(widget.textureId, 7);
+    },
+  );
+
+  testWidgets(
+    'pointer hover aims the gaze at the position inside the render surface',
+    (tester) async {
+      const textureChannel = MethodChannel('live2d_viewer/texture');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(textureChannel, (call) async {
+            if (call.method == 'register') return 7;
+            return null;
+          });
+
+      final api = _FakeRendererApi(
+        motionGroups: ['Idle'],
+        frameEvents: [
+          FrameEvent.initial(width: 64, height: 64),
+          FrameEvent.updated(_handle()),
+          FrameEvent.updated(_handle()),
+        ],
+      );
+      await tester.pumpWidget(
+        _harness(
+          rendererApi: api,
+          selectedModelPath: '/models/test/test_model.model3.json',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final surface = tester.getRect(find.byType(Texture));
+      expect(surface.width, greaterThan(0));
+      expect(surface.height, greaterThan(0));
+
+      // Hover a quarter of the way in from the left edge, vertically centred.
+      final probe = Offset(
+        surface.left + surface.width * 0.25,
+        surface.top + surface.height * 0.5,
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: probe);
+      await mouse.moveTo(probe);
+      await tester.pump();
+
+      // The widget forwards widget-local coordinates plus the size of the same
+      // space; Rust only uses the ratio (centre origin, positive Y up), so the
+      // horizontal sample must land at 0.25 and the vertical one at the centre.
+      expect(api.lookAtCalls, isNotEmpty);
+      final (x, y, w, h) = api.lookAtCalls.last;
+      expect(x / w, closeTo(0.25, 0.02));
+      expect(y / h, closeTo(0.5, 0.02));
+      expect(w, surface.width.round());
+      expect(h, surface.height.round());
+
+      // Leaving the surface recentres the gaze instead of leaving the model
+      // staring at the exit point.
+      await mouse.removePointer();
+      await tester.pump();
+      expect(api.clearLookAtCalls, 1);
     },
   );
 
