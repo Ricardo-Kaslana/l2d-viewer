@@ -211,6 +211,19 @@ first.
 
 ### Test with a real model
 
+Point the ignored suite at your licensed models once, in a git-ignored config
+file:
+
+```bash
+cp test-models.example.json test-models.json   # edit "directory"
+cargo test --workspace -- --ignored
+```
+
+`directory` is scanned for `*.model3.json` (optional `model` and `stress`
+entries override the scan). `cargo run -q -p mocari_host --example test_models`
+prints what the config resolves to. The environment variables still work and
+win over the file:
+
 ```bash
 export L2D_TEST_MODEL=/path/to/model/model.model3.json
 cargo test --workspace -- --ignored
@@ -221,8 +234,10 @@ $env:L2D_TEST_MODEL = "D:\models\model\model.model3.json"
 cargo test --workspace -- --ignored
 ```
 
-The stress test uses `L2D_STRESS_MODELS` (a platform-separated list of
-`.model3.json` paths) and `L2D_STRESS_ITERS`. GPU and real-device checks are
+The stress test uses `L2D_STRESS_MODELS` (a `;`-separated list of
+`.model3.json` paths) and `L2D_STRESS_ITERS`. See
+[`docs/MODELS.md`](docs/MODELS.md) for the config keys and how to feed the
+vendored crate's tests from the same file. GPU and real-device checks are
 documented in [`docs/DEBUGGING.md`](docs/DEBUGGING.md).
 
 ### Regenerate FRB bindings

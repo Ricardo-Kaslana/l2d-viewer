@@ -46,3 +46,6 @@ docs/BUILD_THIS_MACHINE.md
 # Python caches
 **/__pycache__/
 **/*.pyc
+
+# Local config is machine-specific; test-models.example.json documents the shape.
+**/test-models.json

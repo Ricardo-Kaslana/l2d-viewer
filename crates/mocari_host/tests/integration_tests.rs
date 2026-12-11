@@ -9,16 +9,10 @@ fn try_new_handle() -> Option<RendererHandle> {
     Some(RendererHandle::new(renderer))
 }
 
+/// Licensed local model, resolved from `test-models.json` or the
+/// `L2D_TEST_MODEL` environment variable (see `docs/MODELS.md`).
 fn test_model_path() -> std::path::PathBuf {
-    let path = std::env::var_os("L2D_TEST_MODEL")
-        .map(std::path::PathBuf::from)
-        .expect("set L2D_TEST_MODEL to a .model3.json");
-    assert!(
-        path.is_file(),
-        "L2D_TEST_MODEL does not exist: {}",
-        path.display()
-    );
-    path
+    mocari_host::test_support::test_model_path()
 }
 
 #[test]
@@ -36,7 +30,7 @@ fn test_renderer_handle_creation() {
 }
 
 #[test]
-#[ignore = "requires a GPU and L2D_TEST_MODEL"]
+#[ignore = "requires a GPU and a licensed test model (test-models.json or L2D_TEST_MODEL)"]
 fn test_renderer_handle_operations() {
     let handle = try_new_handle().expect("this test needs a GPU adapter");
     let model_path = test_model_path();
@@ -92,7 +86,7 @@ fn test_renderer_handle_operations() {
 
 #[cfg(target_os = "windows")]
 #[test]
-#[ignore = "requires a GPU and L2D_TEST_MODEL"]
+#[ignore = "requires a GPU and a licensed test model (test-models.json or L2D_TEST_MODEL)"]
 fn test_renderer_handle_resize_updates_shared_texture_dimensions() {
     let handle = try_new_handle().expect("this test needs a GPU adapter");
     let model_path = test_model_path();
@@ -128,7 +122,7 @@ fn test_renderer_handle_resize_updates_shared_texture_dimensions() {
 /// `StreamSink` requires the Dart runtime. The 60Hz tick loop itself
 /// is covered by `frame_driver::tests::frame_driver_drives_frames_at_60hz`.
 #[test]
-#[ignore = "requires a GPU and L2D_TEST_MODEL"]
+#[ignore = "requires a GPU and a licensed test model (test-models.json or L2D_TEST_MODEL)"]
 fn test_set_window_size_drives_offscreen_dimensions() {
     let handle = try_new_handle().expect("this test needs a GPU adapter");
     let model_path = test_model_path();

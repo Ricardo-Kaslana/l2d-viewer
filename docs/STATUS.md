@@ -44,7 +44,8 @@ cargo test --manifest-path third_party/mocari/Cargo.toml --lib
 cd app && flutter analyze && flutter test
 ```
 
-Asset-dependent tests are explicitly ignored and require `L2D_TEST_MODEL`.
+Asset-dependent tests are explicitly ignored and require a licensed model,
+configured through the git-ignored `test-models.json` or `L2D_TEST_MODEL`.
 A green automated run must not be described as GPU or real-model coverage.
 
 ## Known gaps

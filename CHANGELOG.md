@@ -29,6 +29,14 @@ The project intends to use semantic versioning for tagged releases.
   the movement is eased, clamped to the model's gaze range, and recentres when
   the pointer leaves the surface. Positions are normalized against the surface,
   so window resizing, zoom, and pan do not skew the target.
+- Local real-model testing is now configured once in a git-ignored
+  `test-models.json` (documented by `test-models.example.json`). Point
+  `directory` at a folder of licensed models and every ignored Rust test
+  discovers them; optional `model` and `stress` entries override the scan, and
+  relative paths resolve against the config file. `L2D_TEST_MODEL` /
+  `L2D_STRESS_MODELS` still work and win over the file. A new
+  `cargo run -p mocari_host --example test_models` prints the resolved paths so
+  the vendored crate's tests can use the same configuration.
 - The Viewer gained a parameter panel. The Motions sheet now has a
   **Parameters** tab (and the desktop overlay a **Parameters** button) listing
   every model parameter with a slider, its native range/value, and its

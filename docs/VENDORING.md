@@ -272,7 +272,7 @@ Never leave a half-upgraded tree on a shared branch.
 | Workspace tests | `cargo test --workspace` (includes the vendor manifest guard) | attribution, host behavior | every change |
 | Vendor unit tests | `cargo test --manifest-path third_party/mocari/Cargo.toml --lib` | parser, deformers, mesh build | every vendor change |
 | Render PoC | `cargo test -p mocari_host --example render_poc` | render-loop wiring | render changes |
-| Model-backed | `L2D_TEST_MODEL=… cargo test --workspace -- --ignored` | real model evaluation | mesh/deformer/part changes |
+| Model-backed | `cargo test --workspace -- --ignored` with `test-models.json` or `L2D_TEST_MODEL` | real model evaluation | mesh/deformer/part changes |
 | Differential | per-drawable comparison against a Cubism-compatible viewer | Cubism parity | any change to mesh, deformer, part, or mask semantics |
 | Manual GPU | Windows D3D12 shared texture; Android Vulkan device | platform path | release, and any render change |
 

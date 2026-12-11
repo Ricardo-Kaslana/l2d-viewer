@@ -76,23 +76,71 @@ pull request without documented redistribution rights.
 
 ## Test models
 
-Asset-dependent Rust tests are marked `#[ignore]` and read:
+Asset-dependent Rust tests are marked `#[ignore]` and resolve their model
+through `mocari_host::test_support`. Two sources, in priority order:
+
+1. Environment variables — they win, so a one-off run or a CI job stays
+   explicit.
+2. A git-ignored `test-models.json` at the repository root, or the path in
+   `L2D_TEST_CONFIG`.
+
+Environment variables:
 
 - `L2D_TEST_MODEL`: path to a `.model3.json`.
-- `L2D_STRESS_MODELS`: platform-separated list of `.model3.json` paths for the
+- `L2D_STRESS_MODELS`: `;`-separated list of `.model3.json` paths for the
   stress test.
 - `L2D_STRESS_ITERS`: optional stress iteration count (default 500).
 - `L2D_RENDER_MODEL`: fallback model path for the `render_poc` example.
+- `L2D_TEST_CONFIG`: alternate config file path.
 
-Example:
+Config file — copy [`test-models.example.json`](../test-models.example.json) to
+`test-models.json` and edit it:
+
+```json
+{
+  "directory": "D:/Live2D/models",
+  "model": "D:/Live2D/models/haru/haru.model3.json",
+  "stress": ["D:/Live2D/models/haru/haru.model3.json"]
+}
+```
+
+- `directory` is scanned (up to four levels deep) for `*.model3.json`. Results
+  are sorted, and the first model becomes the single model most tests use.
+- `model` overrides the scan for those tests.
+- `stress` overrides the list the reload stress test uses; by default it is
+  every discovered model.
+- Relative paths resolve against the config file.
+- Unknown keys and missing files are hard errors, so a typo cannot silently run
+  the gated suite without a model.
 
 ```bash
-export L2D_TEST_MODEL=/models/my-model/my-model.model3.json
+cp test-models.example.json test-models.json   # edit "directory"
 cargo test --workspace -- --ignored
 ```
 
+Check what the config resolves to:
+
+```bash
+cargo run -q -p mocari_host --example test_models             # summary
+cargo run -q -p mocari_host --example test_models -- --model  # single path
+cargo run -q -p mocari_host --example test_models -- --stress # ';' list
+```
+
+The vendored Mocari crate cannot be patched for this — it reads
+`L2D_TEST_MODEL` itself — so feed that variable from the same config:
+
+```bash
+export L2D_TEST_MODEL="$(cargo run -q -p mocari_host --example test_models -- --model)"
+cargo test --manifest-path third_party/mocari/Cargo.toml --lib -- --ignored
+```
+
+```powershell
+$env:L2D_TEST_MODEL = (cargo run -q -p mocari_host --example test_models -- --model)
+```
+
 The model and its textures remain local. CI does not download them, so GPU and
-real-model coverage is manual.
+real-model coverage is manual. Never commit `test-models.json`, model files, or
+exported variables.
 
 ## Remote catalogs
 

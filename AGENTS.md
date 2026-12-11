@@ -10,8 +10,9 @@ The current code, tests, and build configuration take priority over this file.
   (policy, workflows, gates) and `third_party/mocari/UPSTREAM.md` (patch notes)
   before changing or upgrading it; a vendor edit must regenerate
   `third_party/mocari/VENDOR.lock` in the same change.
-- No model assets are bundled. Tests use `L2D_TEST_MODEL` and are ignored by
-  default.
+- No model assets are bundled. Model-gated tests are ignored by default and
+  resolve a licensed model from a git-ignored `test-models.json` (copy
+  `test-models.example.json`) or from `L2D_TEST_MODEL`.
 - Public entry docs are English. Active postmortems are Chinese with English
   summaries.
 
@@ -37,10 +38,14 @@ flutter analyze
 flutter test
 ```
 
-With a licensed local model:
+With licensed local models (config file first; see `docs/MODELS.md`):
 
 ```bash
-export L2D_TEST_MODEL=/path/to/model.model3.json
+cp test-models.example.json test-models.json   # set "directory"
+cargo run -q -p mocari_host --example test_models   # verify what resolved
+cargo test --workspace -- --ignored
+
+export L2D_TEST_MODEL=/path/to/model.model3.json    # explicit override
 cargo test --workspace -- --ignored
 ```
 
@@ -72,7 +77,9 @@ paths.
 
 - Never commit an asset without documented redistribution rights.
 - Do not add a proprietary game rip, paid sample, or copied model.
-- Use `L2D_TEST_MODEL` for local verification.
+- Configure the local model folder in the git-ignored `test-models.json`;
+  `L2D_TEST_MODEL` stays the explicit, per-run override.
+- Never commit `test-models.json`, model files, or exported variables.
 - Remote packages are untrusted. Keep SHA-256, length, traversal, and zip-bomb
   checks; use HTTPS in documentation and tests.
 - Do not weaken `MANAGE_EXTERNAL_STORAGE` guidance or the on-demand permission

@@ -916,16 +916,10 @@ mod tests {
         Some(RendererHandle::new(renderer))
     }
 
+    /// Delegates to [`crate::test_support`], which resolves the git-ignored
+    /// `test-models.json` as well as `L2D_TEST_MODEL`.
     fn test_model_path() -> std::path::PathBuf {
-        let path = std::env::var_os("L2D_TEST_MODEL")
-            .map(std::path::PathBuf::from)
-            .expect("set L2D_TEST_MODEL to a .model3.json before running this test");
-        assert!(
-            path.is_file(),
-            "L2D_TEST_MODEL does not exist: {}",
-            path.display()
-        );
-        path
+        crate::test_support::test_model_path()
     }
 
     #[test]
@@ -1046,7 +1040,7 @@ mod tests {
     /// `reset_parameters()` first and `apply_parameter_overrides()` after the
     /// controllers, so a manual pin has to come back every frame.
     #[test]
-    #[ignore = "requires a GPU and L2D_TEST_MODEL"]
+    #[ignore = "requires a GPU and a licensed test model (test-models.json or L2D_TEST_MODEL)"]
     fn parameter_overrides_and_repeat_round_trip_through_the_handle() {
         let Some(handle) = try_new_handle() else {
             panic!("this test needs a GPU adapter");
@@ -1158,7 +1152,7 @@ mod tests {
     /// frames keep completing (the equivalent of `FrameEvent::Updated`
     /// continuing to flow).
     #[test]
-    #[ignore = "requires a GPU and L2D_TEST_MODEL"]
+    #[ignore = "requires a GPU and a licensed test model (test-models.json or L2D_TEST_MODEL)"]
     fn out_of_lock_wait_survives_concurrent_control_calls() {
         let Some(handle) = try_new_handle() else {
             panic!("this test needs a GPU adapter");
@@ -1241,7 +1235,7 @@ mod tests {
     ///   L2D_STRESS_ITERS=500 \
     ///   cargo test -p mocari_host --release stress_load_model_during_frame_loop -- --ignored --nocapture
     #[test]
-    #[ignore = "requires a GPU and L2D_STRESS_MODELS or L2D_TEST_MODEL"]
+    #[ignore = "requires a GPU and a licensed test model (test-models.json, L2D_TEST_MODEL, or L2D_STRESS_MODELS)"]
     fn stress_load_model_during_frame_loop() {
         let Some(handle) = try_new_handle() else {
             eprintln!("skip: no GPU available for headless renderer");
@@ -1249,20 +1243,15 @@ mod tests {
         };
         let handle = Arc::new(handle);
 
-        let models: Vec<String> = std::env::var("L2D_STRESS_MODELS")
-            .or_else(|_| std::env::var("L2D_TEST_MODEL"))
-            .expect("set L2D_STRESS_MODELS or L2D_TEST_MODEL")
-            .split(';')
-            .map(|p| p.trim().to_string())
-            .filter(|p| !p.is_empty())
+        // `L2D_STRESS_MODELS`, else the config file's `stress` list, else
+        // every model discovered under its `directory`. Missing paths are a
+        // hard error here (the resolver validates them), unlike the old
+        // silent skip that made a typo look like a clean run.
+        let models: Vec<String> = crate::test_support::stress_model_paths()
+            .iter()
+            .map(|path| path.to_string_lossy().to_string())
             .collect();
         assert!(!models.is_empty(), "no test models configured");
-        for m in &models {
-            if !Path::new(m).exists() {
-                eprintln!("skip: model not found: {m}");
-                return;
-            }
-        }
         let iters: u32 = std::env::var("L2D_STRESS_ITERS")
             .ok()
             .and_then(|s| s.parse().ok())

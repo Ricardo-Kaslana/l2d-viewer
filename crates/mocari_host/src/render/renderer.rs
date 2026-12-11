@@ -1237,18 +1237,11 @@ mod tests {
     /// `fit_model_matrix` over the initial meshes at the new size —
     /// proving the clone-free path is equivalent to the old one.
     #[test]
-    #[ignore = "requires a GPU and L2D_TEST_MODEL"]
+    #[ignore = "requires a GPU and a licensed test model (test-models.json or L2D_TEST_MODEL)"]
     fn recompute_fit_matches_fit_model_matrix_on_rest_pose() {
         let mut renderer = pollster::block_on(Live2dRenderer::new_headless())
             .expect("this test needs a GPU adapter");
-        let model_path = std::env::var_os("L2D_TEST_MODEL")
-            .map(std::path::PathBuf::from)
-            .expect("set L2D_TEST_MODEL to a .model3.json");
-        assert!(
-            model_path.is_file(),
-            "L2D_TEST_MODEL does not exist: {}",
-            model_path.display()
-        );
+        let model_path = crate::test_support::test_model_path();
         renderer.load_model(&model_path).expect("load_model");
 
         let initial_meshes = renderer

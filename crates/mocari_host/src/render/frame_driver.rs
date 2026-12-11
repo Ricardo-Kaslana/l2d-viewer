@@ -264,18 +264,11 @@ mod tests {
     /// we count frames over a short window and check that at least 2
     /// `Updated` events were emitted, which proves the tick loop ran.
     #[test]
-    #[ignore = "requires a GPU and L2D_TEST_MODEL"]
+    #[ignore = "requires a GPU and a licensed test model (test-models.json or L2D_TEST_MODEL)"]
     fn frame_driver_drives_frames_at_60hz() {
         let renderer =
             pollster::block_on(Live2dRenderer::new_headless()).expect("headless renderer");
-        let model_path = std::env::var_os("L2D_TEST_MODEL")
-            .map(std::path::PathBuf::from)
-            .expect("set L2D_TEST_MODEL to a .model3.json");
-        assert!(
-            model_path.is_file(),
-            "L2D_TEST_MODEL does not exist: {}",
-            model_path.display()
-        );
+        let model_path = crate::test_support::test_model_path();
         let renderer = Arc::new(Mutex::new(renderer));
         {
             let mut r = renderer.lock().expect("renderer mutex poisoned");
