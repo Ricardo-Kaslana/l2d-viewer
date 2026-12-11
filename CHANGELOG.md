@@ -71,6 +71,12 @@ The project intends to use semantic versioning for tagged releases.
   recorded as if it had succeeded, which left the renderer drawing into targets
   it had never sized for. The warning is throttled to the first and every 300th
   attempt.
+- Queued parameter writes no longer leak across a model change or a reset. A
+  pin that was still in flight when a new model loaded could land on the new
+  model's parameter at the same index, and a slider sample accepted while
+  "reset all" was clearing could re-pin a parameter the panel had just shown as
+  released. A failed snapshot fetch also no longer puts the Viewer into its
+  error state; the panel keeps its loading state and retries on the next open.
 - `sweep_models` now reports why no models could be resolved and exits `2`
   instead of dying silently with status 101 when the test-model config is
   missing, unreadable, or points at a folder without models. When the config

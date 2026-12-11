@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:live2d_viewer/data/settings_repo.dart';
@@ -52,7 +54,38 @@ class _RecordingParameterApi extends StubRendererApi {
   }
 }
 
-ProviderContainer _container(_RecordingParameterApi api) {
+/// Fails the snapshot fetch; the panel must not take the renderer down with it.
+class _FailingParameterApi extends StubRendererApi {
+  @override
+  Future<List<ParameterSnapshot>> getParameters() async {
+    throw StateError('bridge gone');
+  }
+}
+
+/// Holds `clearParameterSettings` open so a slider sample can arrive mid-reset.
+class _GatedResetApi extends _RecordingParameterApi {
+  final Completer<void> clearGate = Completer<void>();
+
+  @override
+  Future<void> clearParameterSettings() async {
+    clearSettingsCalls++;
+    operations.add('clear-settings');
+    await clearGate.future;
+  }
+}
+
+/// Holds one parameter write open so a second sample can queue behind it.
+class _GatedWriteApi extends _RecordingParameterApi {
+  final Completer<void> writeGate = Completer<void>();
+
+  @override
+  Future<void> setParameterOverride(int index, double normalized) async {
+    operations.add('set:$index:${normalized.toStringAsFixed(2)}');
+    if (index == 1) await writeGate.future;
+  }
+}
+
+ProviderContainer _container(StubRendererApi api) {
   final container = ProviderContainer(
     overrides: [
       rendererApiProvider.overrideWithValue(api),
@@ -211,5 +244,74 @@ void main() {
     await notifier.setParameterRepeat(4, null);
 
     expect(api.operations, ['repeat:4:true', 'repeat:4:inherit']);
+  });
+
+  test('a failed snapshot fetch keeps the renderer ready', () async {
+    final container = _container(_FailingParameterApi());
+    final notifier = container.read(rendererProvider.notifier);
+    await notifier.loadModel('/models/test.model3.json');
+
+    await notifier.loadParameters();
+
+    final loaded = container.read(rendererProvider);
+    expect(
+      loaded.status,
+      RendererStatus.ready,
+      reason: 'a failed parameter read must not stop the model from rendering',
+    );
+    expect(loaded.errorMessage, isNull);
+    expect(loaded.parametersLoaded, isFalse);
+  });
+
+  test(
+    'a slider sample during reset is dropped instead of re-pinning',
+    () async {
+      final api = _GatedResetApi();
+      final container = _container(api);
+      final notifier = container.read(rendererProvider.notifier);
+      await notifier.loadModel('/models/test.model3.json');
+
+      final reset = notifier.resetParameterSettings();
+      await _drain();
+      expect(api.operations, contains('clear-settings'));
+
+      // The user drags a slider while "reset all" is clearing the runtime.
+      notifier.setParameterOverride(5, 0.5);
+      api.clearGate.complete();
+      await reset;
+      await _drain();
+
+      expect(
+        api.operations.where((op) => op.startsWith('set:5:')),
+        isEmpty,
+        reason:
+            'a write accepted during the reset would land after the clear and '
+            're-pin a parameter the panel shows as released',
+      );
+    },
+  );
+
+  test('queued pin writes do not land on a newly loaded model', () async {
+    final api = _GatedWriteApi();
+    final container = _container(api);
+    final notifier = container.read(rendererProvider.notifier);
+    await notifier.loadModel('/models/test.model3.json');
+
+    notifier.setParameterOverride(1, 0.25); // blocks in the gate
+    await _drain();
+    expect(api.operations, ['set:1:0.25']);
+
+    notifier.setParameterOverride(2, 0.5); // queued behind the blocked write
+    final loading = notifier.loadModel('/models/other.model3.json');
+    await _drain();
+    api.writeGate.complete();
+    await loading;
+    await _drain();
+
+    expect(
+      api.operations.where((op) => op.startsWith('set:2:')),
+      isEmpty,
+      reason: 'index 2 was queued for the model that just went away',
+    );
   });
 }

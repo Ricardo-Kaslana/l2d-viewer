@@ -623,6 +623,16 @@ class RendererNotifier extends StateNotifier<RendererState> {
   final Set<int> _pendingParameterClears = {};
   bool _parameterFlushing = false;
 
+  /// Bumped when the runtime behind the writes changes (a model load). A flush
+  /// that started under an older epoch stops before its next write instead of
+  /// pinning a parameter of the freshly loaded model at the same index.
+  int _parameterEpoch = 0;
+
+  /// True while "reset all" clears the runtime. Slider samples that arrive in
+  /// that window are dropped: one landing after the clear would re-pin a
+  /// parameter the panel has just shown as released.
+  bool _parameterResetting = false;
+
   /// Completion of the running flush loop, so a reset can wait for writes
   /// that are already in flight before it clears the runtime.
   Future<void>? _parameterFlush;
@@ -741,7 +751,15 @@ class RendererNotifier extends StateNotifier<RendererState> {
   /// Load a model from [path] and refresh motion groups.
   Future<void> loadModel(String path) async {
     debugLog('[renderer] loadModel: ${pathBasename(path)}');
+    // The runtime is about to be replaced: stop applying queued pin writes and
+    // let the running flush exit, so an index-addressed write cannot land on
+    // the new model's parameter table.
+    _parameterEpoch++;
+    _pendingParameterOverrides.clear();
+    _pendingParameterClears.clear();
+    await _parameterFlush;
     await saveCurrentGesture();
+    if (!mounted) return;
     state = state.copyWith(status: RendererStatus.loading, clearError: true);
     try {
       final result = await _api.loadModel(
@@ -752,6 +770,7 @@ class RendererNotifier extends StateNotifier<RendererState> {
         '[renderer] loadModel: OK, ${result.motionGroups.length} motion groups '
         '(${result.importedMotionGroups.length} imported)',
       );
+      if (!mounted) return;
       state = state.copyWith(
         isModelLoaded: true,
         currentModelPath: path,
@@ -768,6 +787,7 @@ class RendererNotifier extends StateNotifier<RendererState> {
       await _restoreGesture(path);
     } catch (e) {
       debugLog('[renderer] loadModel: FAILED: ${e.runtimeType}');
+      if (!mounted) return;
       state = state.copyWith(
         isModelLoaded: false,
         status: RendererStatus.error,
@@ -1016,12 +1036,14 @@ class RendererNotifier extends StateNotifier<RendererState> {
   /// local values while a slider is being dragged, so this is not a live
   /// binding.
   Future<void> loadParameters() async {
+    if (!mounted) return;
     if (!state.isModelLoaded) {
       state = state.copyWith(parameters: const [], parametersLoaded: false);
       return;
     }
     try {
       final fetched = await _api.getParameters();
+      if (!mounted) return;
       // Always publish a new list instance: the parameter panel treats a
       // changed snapshot identity as "my locally applied pins are stale, the
       // runtime is authoritative again". Reusing the bridge's list object
@@ -1031,10 +1053,10 @@ class RendererNotifier extends StateNotifier<RendererState> {
         parametersLoaded: true,
       );
     } catch (e) {
-      state = state.copyWith(
-        status: RendererStatus.error,
-        errorMessage: _rendererErrorText(e),
-      );
+      // The model keeps rendering; a failed snapshot must not put the whole
+      // renderer into the error state. The panel stays in its loading state and
+      // the next sheet open retries the fetch.
+      debugLog('[renderer] loadParameters failed: $e');
     }
   }
 
@@ -1043,6 +1065,7 @@ class RendererNotifier extends StateNotifier<RendererState> {
   /// Latest-wins per index: dragging replaces the pending value for that
   /// parameter instead of queueing every pointer sample.
   void setParameterOverride(int index, double normalized) {
+    if (_parameterResetting) return;
     _pendingParameterClears.remove(index);
     _pendingParameterOverrides[index] = normalized.clamp(0.0, 1.0);
     _scheduleParameterFlush();
@@ -1050,36 +1073,50 @@ class RendererNotifier extends StateNotifier<RendererState> {
 
   /// Release one parameter's pin; the next frame evaluates it normally.
   void clearParameterOverride(int index) {
+    if (_parameterResetting) return;
     _pendingParameterOverrides.remove(index);
     _pendingParameterClears.add(index);
     _scheduleParameterFlush();
   }
 
   void _scheduleParameterFlush() {
-    if (_parameterFlushing) return;
+    if (_parameterFlushing || _parameterResetting) return;
     _parameterFlush = _flushParameterOverrides();
   }
 
   Future<void> _flushParameterOverrides() async {
     _parameterFlushing = true;
+    final epoch = _parameterEpoch;
     try {
-      while (_pendingParameterOverrides.isNotEmpty ||
-          _pendingParameterClears.isNotEmpty) {
+      while (_parameterEpoch == epoch &&
+          (_pendingParameterOverrides.isNotEmpty ||
+              _pendingParameterClears.isNotEmpty)) {
         final writes = Map<int, double>.from(_pendingParameterOverrides);
         final clears = Set<int>.from(_pendingParameterClears);
         _pendingParameterOverrides.clear();
         _pendingParameterClears.clear();
         for (final entry in writes.entries) {
-          await _api.setParameterOverride(entry.key, entry.value);
+          // A model load started while this batch was in flight: the remaining
+          // indexes belong to the old runtime, so stop instead of pinning
+          // parameters of the new model.
+          if (_parameterEpoch != epoch) return;
+          try {
+            await _api.setParameterOverride(entry.key, entry.value);
+          } catch (e) {
+            // One rejected write must not sink the rest of the batch; the next
+            // slider sample for that index retries it.
+            debugLog('[renderer] parameter override update failed: $e');
+          }
         }
         for (final index in clears) {
-          await _api.clearParameterOverride(index);
+          if (_parameterEpoch != epoch) return;
+          try {
+            await _api.clearParameterOverride(index);
+          } catch (e) {
+            debugLog('[renderer] parameter override clear failed: $e');
+          }
         }
       }
-    } catch (e) {
-      // Same policy as gaze: a manual pin failing must not stop rendering,
-      // but it must stay observable.
-      debugLog('[renderer] parameter override update failed: $e');
     } finally {
       _parameterFlushing = false;
     }
@@ -1098,6 +1135,7 @@ class RendererNotifier extends StateNotifier<RendererState> {
   Future<void> setModelRepeatOverride(bool? repeat) async {
     try {
       await _api.setModelRepeatOverride(repeat);
+      if (!mounted) return;
       state = state.copyWith(
         modelRepeatOverride: repeat,
         clearModelRepeatOverride: repeat == null,
@@ -1113,16 +1151,21 @@ class RendererNotifier extends StateNotifier<RendererState> {
   /// model-wide repeat override; the refresh then shows the model's own
   /// values again.
   Future<void> resetParameterSettings() async {
+    if (_parameterResetting) return;
+    _parameterResetting = true;
     _pendingParameterOverrides.clear();
     _pendingParameterClears.clear();
-    // Drain any in-flight slider write first: one that lands after the reset
-    // would re-pin a parameter that the panel then shows as released.
-    await _parameterFlush;
     try {
+      // Drain any in-flight slider write first: one that lands after the reset
+      // would re-pin a parameter that the panel then shows as released. New
+      // samples are dropped until the clear finishes (see the guards above).
+      await _parameterFlush;
       await _api.clearParameterSettings();
-      state = state.copyWith(clearModelRepeatOverride: true);
+      if (mounted) state = state.copyWith(clearModelRepeatOverride: true);
     } catch (e) {
       debugLog('[renderer] resetParameterSettings failed: $e');
+    } finally {
+      _parameterResetting = false;
     }
     await loadParameters();
   }
