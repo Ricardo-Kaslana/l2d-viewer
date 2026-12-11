@@ -142,6 +142,30 @@ The model and its textures remain local. CI does not download them, so GPU and
 real-model coverage is manual. Never commit `test-models.json`, model files, or
 exported variables.
 
+### Sweeping a whole library
+
+When `directory` points at a real library, check every model at once instead of
+the few the gated tests select:
+
+```bash
+cargo run -p mocari_host --release --example sweep_models
+```
+
+The sweep loads each discovered model, renders a frame, and prints its motion
+group, parameter, and load-time counts. Pass `--frames N` to render `N` frames
+per model, which also exercises the incremental mesh, glue, and animator update
+path. Failures appear inline and in the
+summary, and the command exits non-zero, so it works as a corpus gate. Use
+release mode: a debug build spends most of the run decoding `.moc3` files.
+`directory` alone decides the list, so an explicit `model`/`stress` entry does
+not hide models from a sweep; a config without `directory` falls back to the
+stress list, and nothing configured exits `2`.
+
+A failure here means the model does not load in the viewer either. Recent
+findings went into the vendored patches: 248 of 248 local AzurLane models load
+since `0006` stops a degenerate glue entry from failing the whole model
+(`third_party/mocari/UPSTREAM.md`).
+
 ## Remote catalogs
 
 A remote catalog is a directory served over HTTP(S) with this layout:

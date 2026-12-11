@@ -44,6 +44,13 @@ The project intends to use semantic versioning for tagged releases.
   animator's per-frame reset; pins can be released per parameter or all at
   once. A model-wide **Model / Wrap / Clamp** selector overrides the repeat
   flags the model authored.
+- `cargo run -p mocari_host --release --example sweep_models` now checks a whole
+  model library: it loads every model under the configured `directory`, renders
+  frames, prints each model's motion/parameter counts and load time, lists
+  failures with their reason, and exits non-zero so the command can gate a
+  corpus check. `--frames N` renders several frames per model to exercise the
+  incremental update path. It found the glue defect fixed below.
+
 ### Fixed
 
 - Models whose glue table contains a degenerate entry — both ends naming the
@@ -52,9 +59,6 @@ The project intends to use semantic versioning for tagged releases.
   authoring leftover made an otherwise valid model unloadable in the Viewer;
   vendored patch `0006` skips the entry the way the reference runtime does.
   With it, all 248 models in a local AzurLane library load.
-
-### Fixed
-
 - On Windows, UI text now uses Microsoft YaHei instead of Segoe UI plus a
   system CJK fallback. Chinese model, motion, and package names no longer
   render with a different weight or glyph shape from the Latin text in the

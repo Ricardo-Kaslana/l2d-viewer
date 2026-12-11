@@ -221,7 +221,16 @@ cargo test --workspace -- --ignored
 
 `directory` is scanned for `*.model3.json` (optional `model` and `stress`
 entries override the scan). `cargo run -q -p mocari_host --example test_models`
-prints what the config resolves to. The environment variables still work and
+prints what the config resolves to. To check a whole library at once, sweep it:
+the command loads every discovered model, prints a per-model line, and exits
+non-zero when one fails. `--frames N` renders several frames per model, which
+also exercises the incremental update path.
+
+```bash
+cargo run -p mocari_host --release --example sweep_models -- --frames 4
+```
+
+The environment variables still work and
 win over the file:
 
 ```bash

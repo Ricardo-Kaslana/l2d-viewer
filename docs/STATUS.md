@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | Windows render path | Working | Rust/wgpu renders to a D3D12 shared texture and Flutter displays it via `Texture`. Manually verified on a discrete NVIDIA GPU. |
 | Android render path | Working | wgpu Vulkan renders to a Flutter `SurfaceTexture` via `ANativeWindow`. Manually verified on a Mali GPU / Android 10 device. |
-| Rust model runtime | Working | Cubism-compatible parsing, motions, physics, clipping masks, and pose handling use the vendored Mocari 0.4.2 patch set (upgrade verified model-less; asset-gated and GPU checks are manual). |
+| Rust model runtime | Working | Cubism-compatible parsing, motions, physics, clipping masks, and pose handling use the vendored Mocari 0.4.2 patch set (six patches). The asset-gated gate ran on 2026-12-11 against a 248-model library: eight ignored host tests pass and every model loads. The upgrade itself was verified model-less, and manual GPU/Android checks remain pending. |
 | Two-pass rendering | Working | Mask pass before model pass; clipping semantics preserved by Mocari. |
 | Zoom / pan / reset | Working | Viewer gestures and `render_poc` share fit/gesture math. Wheel zoom, drag pan, reset, keyboard shortcuts. |
 | Viewer shortcuts | Working (desktop) | Reset, zoom, arrow pan, tap, motion groups 1-9, FPS, no-UI, fullscreen, and an F1 help dialog. Hardware keyboards on Android are not a tested target. |
@@ -24,6 +24,7 @@
 | FPS cap and overlay | Working | Persisted 30/60/120/unlimited cap; optional live FPS overlay. |
 | Desktop CJK text | Working | The Windows theme pins Microsoft YaHei instead of Segoe UI plus a system CJK fallback. `app/test/app_theme_test.dart` covers plain text and Material components that replace `DefaultTextStyle`. |
 | Local / custom models | Working | Async directory scan, manifest or `model3.json` fallback, custom paths. |
+| Model compatibility | Working (local corpus) | 248 of 248 models in a local AzurLane library load and render one offscreen frame (`cargo run -p mocari_host --release --example sweep_models`, 2026-12-11). The single gap, a degenerate glue entry, is fixed by vendored patch `0006`. Other libraries and paid samples are untested. |
 | Remote model catalogs | Working | `pkg-index/v1`, SHA-256, size limits, traversal/zip-bomb rejection, atomic install, delete flow. |
 | Storage permission | Optional | Broad Android storage access is requested only for custom external paths. |
 | Audio | Not implemented | No audio dependency or playback path. |

@@ -44,6 +44,7 @@ With licensed local models (config file first; see `docs/MODELS.md`):
 cp test-models.example.json test-models.json   # set "directory"
 cargo run -q -p mocari_host --example test_models   # verify what resolved
 cargo test --workspace -- --ignored
+cargo run -p mocari_host --release --example sweep_models   # whole library
 
 export L2D_TEST_MODEL=/path/to/model.model3.json    # explicit override
 cargo test --workspace -- --ignored

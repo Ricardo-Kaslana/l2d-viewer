@@ -18,6 +18,10 @@
 //! contract, not patched), so `cargo run -p mocari_host --example test_models`
 //! prints the resolved paths for shells that need to export them.
 //!
+//! Whole-corpus checks use [`sweep_model_paths`]: the same config, but every
+//! model under `directory` instead of the narrowed test/stress selection. The
+//! `sweep_models` example drives it.
+//!
 //! Resolution is pure enough to test without a model or a GPU: [`resolve_with`]
 //! takes the environment values and the directory to search as arguments.
 
@@ -133,20 +137,12 @@ pub fn resolve() -> Result<TestModels, TestModelError> {
 /// Resolves the configured test models without touching the process
 /// environment.
 pub fn resolve_with(env: &EnvSources, search_root: &Path) -> Result<TestModels, TestModelError> {
-    let config_path = locate_config(env, search_root)?;
-    let config = match config_path.as_deref() {
-        Some(path) => Some(read_config(path)?),
-        None => None,
-    };
+    let (config_path, config) = load_config(env, search_root)?;
     // Paths inside the config are relative to the config file, not to whatever
     // directory the test runner happens to start in.
     let base = config_path.as_deref().and_then(Path::parent);
 
-    let discovered = config
-        .as_ref()
-        .and_then(|config| config.directory.as_deref())
-        .map(|directory| scan_directory(&anchor(base, directory)))
-        .unwrap_or_default();
+    let discovered = scan_config_directory(config.as_ref(), base);
 
     let model = env
         .model
@@ -227,12 +223,61 @@ pub fn stress_model_paths() -> Vec<PathBuf> {
     }
 }
 
+/// Every model discovered under the configured `directory`, for whole-corpus
+/// sweeps (`crates/mocari_host/examples/sweep_models.rs`).
+///
+/// The explicit `model`/`stress` entries and the `L2D_TEST_MODEL` /
+/// `L2D_STRESS_MODELS` overrides deliberately do not narrow the result: a sweep
+/// answers "does the whole library load", not "does the selected test model
+/// load". When the config lists no directory, the resolved stress list is the
+/// best available answer.
+pub fn sweep_model_paths() -> Vec<PathBuf> {
+    match discover_models(
+        &EnvSources::from_process(),
+        Path::new(env!("CARGO_MANIFEST_DIR")),
+    ) {
+        Ok(models) if !models.is_empty() => models,
+        Ok(_) => stress_model_paths(),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// Scans the config's `directory` only, so a corpus sweep covers the folder
+/// rather than the entries the routine tests select.
+fn discover_models(env: &EnvSources, search_root: &Path) -> Result<Vec<PathBuf>, TestModelError> {
+    let (config_path, config) = load_config(env, search_root)?;
+    let base = config_path.as_deref().and_then(Path::parent);
+    Ok(scan_config_directory(config.as_ref(), base))
+}
+
+/// Models discovered under the config's `directory`, sorted; empty when the
+/// config lists no directory.
+fn scan_config_directory(config: Option<&ConfigFile>, base: Option<&Path>) -> Vec<PathBuf> {
+    let Some(directory) = config.and_then(|config| config.directory.as_deref()) else {
+        return Vec::new();
+    };
+    scan_directory(&anchor(base, directory))
+}
+
 /// Resolves a possibly-relative config path against the config file's folder.
 fn anchor(base: Option<&Path>, path: &Path) -> PathBuf {
     match (base, path.is_absolute()) {
         (Some(base), false) => base.join(path),
         _ => path.to_path_buf(),
     }
+}
+
+/// Locates and parses the config file, if the search finds one.
+fn load_config(
+    env: &EnvSources,
+    search_root: &Path,
+) -> Result<(Option<PathBuf>, Option<ConfigFile>), TestModelError> {
+    let config_path = locate_config(env, search_root)?;
+    let config = match config_path.as_deref() {
+        Some(path) => Some(read_config(path)?),
+        None => None,
+    };
+    Ok((config_path, config))
 }
 
 /// Finds the config file: `L2D_TEST_CONFIG` when set, else the first
@@ -556,6 +601,50 @@ mod tests {
         assert!(
             matches!(error, TestModelError::MissingModel { .. }),
             "got {error:?}"
+        );
+    }
+
+    #[test]
+    fn sweep_covers_the_whole_directory_even_when_the_routine_list_is_narrowed() {
+        let scratch = Scratch::new();
+        let first = scratch.write("models/a/a.model3.json", "{}");
+        let narrowed = scratch.write("models/b/b.model3.json", "{}");
+        scratch.write_config(&format!(
+            "{{\"directory\": \"{}\", \"stress\": [\"{}\"]}}",
+            json_path(&scratch.path().join("models")),
+            json_path(&narrowed)
+        ));
+        // Neither the per-run override nor the config's explicit entries may
+        // hide models from a corpus sweep.
+        let env = EnvSources {
+            model: Some(json_path(&narrowed)),
+            stress: Some(json_path(&narrowed)),
+            ..EnvSources::default()
+        };
+
+        assert_eq!(
+            discover_models(&env, scratch.path()).unwrap(),
+            vec![first, narrowed.clone()],
+            "the sweep reports every discovered model, sorted"
+        );
+        assert_eq!(
+            resolve_with(&env, scratch.path()).unwrap().stress,
+            vec![narrowed],
+            "routine resolution still honours the override"
+        );
+    }
+
+    #[test]
+    fn sweep_has_nothing_to_offer_without_a_directory() {
+        let scratch = Scratch::new();
+        scratch.write("models/a.model3.json", "{}");
+        scratch.write_config("{\"model\": \"models/a.model3.json\"}");
+
+        assert!(
+            discover_models(&EnvSources::default(), scratch.path())
+                .unwrap()
+                .is_empty(),
+            "a config without `directory` cannot describe a corpus"
         );
     }
 }
