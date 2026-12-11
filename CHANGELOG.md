@@ -53,6 +53,16 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Fixed
 
+- Importing, renaming, or deleting motions from the control sheet no longer
+  fails after the sheet closes. Those flows now use the page's provider scope
+  instead of the sheet's, which is disposed as soon as the sheet pops; before
+  the fix the import stopped after the file picker, and a rename or delete
+  succeeded on disk but reported an error instead of refreshing the list.
+- The parameter panel keeps its pins, released rows, repeat toggles, and filter
+  when switching between the Motions and Parameters tabs. The offscreen tab is
+  now kept alive; previously it was disposed, so the panel came back showing
+  "0 pinned" while the runtime still applied the overrides, with no way to
+  release them individually.
 - Models whose glue table contains a degenerate entry — both ends naming the
   same drawable — now load. The vendored runtime rejected such an entry and
   failed the whole model with "failed to build drawable meshes", so an

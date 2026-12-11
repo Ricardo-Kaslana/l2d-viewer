@@ -139,6 +139,10 @@ Future<bool> runMotionImportFlow({
     }
     return false;
   }
+  // The page can be popped while the groups are being written. The repository
+  // work above already succeeded, so report that instead of touching a
+  // possibly-disposed ref.
+  if (!context.mounted) return true;
 
   final reload = await ref
       .read(rendererProvider.notifier)
@@ -224,6 +228,8 @@ Future<void> renameImportedMotionGroup({
       groupId: group.id,
       newName: normalized,
     );
+    // The rename already succeeded; a popped page has nothing left to refresh.
+    if (!context.mounted) return;
     await ref.read(rendererProvider.notifier).reloadImportedMotionGroups();
     if (context.mounted) _showSnack(context, 'Renamed to "$normalized".');
   } catch (e) {
@@ -267,6 +273,8 @@ Future<void> deleteImportedMotionGroup({
 
   try {
     await repo.deleteGroup(modelPath: modelPath, groupId: group.id);
+    // The delete already succeeded; a popped page has nothing left to refresh.
+    if (!context.mounted) return;
     await ref.read(rendererProvider.notifier).reloadImportedMotionGroups();
     if (context.mounted) _showSnack(context, 'Deleted "$currentName".');
   } catch (e) {

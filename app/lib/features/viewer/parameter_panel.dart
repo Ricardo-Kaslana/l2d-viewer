@@ -59,8 +59,17 @@ class ParameterPanel extends StatefulWidget {
   State<ParameterPanel> createState() => _ParameterPanelState();
 }
 
-class _ParameterPanelState extends State<ParameterPanel> {
+class _ParameterPanelState extends State<ParameterPanel>
+    with AutomaticKeepAliveClientMixin {
   final TextEditingController _filter = TextEditingController();
+
+  /// The control sheet keeps this panel in a `TabBarView`, and a `PageView`
+  /// disposes the offscreen page. Without keep-alive, switching to Motions and
+  /// back drops every session-local pin/clear/repeat toggle while the runtime
+  /// still holds the override, so the panel shows "0 pinned" and offers no way
+  /// to release it. Retaining the State keeps the UI aligned with the runtime.
+  @override
+  bool get wantKeepAlive => true;
 
   /// Slider positions moved in this session (`index -> 0.0..=1.0`).
   final Map<int, double> _localValues = {};
@@ -71,11 +80,6 @@ class _ParameterPanelState extends State<ParameterPanel> {
 
   /// Repeat flags toggled in this session (`index -> effective flag`).
   final Map<int, bool> _localRepeats = {};
-
-  @override
-  void initState() {
-    super.initState();
-  }
 
   @override
   void didUpdateWidget(ParameterPanel oldWidget) {
@@ -153,6 +157,7 @@ class _ParameterPanelState extends State<ParameterPanel> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final theme = Theme.of(context);
     final query = _filter.text.trim().toLowerCase();
     final visible = query.isEmpty

@@ -69,6 +69,57 @@ void main() {
     expect(find.text('1 pinned / 1'), findsOneWidget);
   });
 
+  testWidgets('a tab switch keeps the pin, so the runtime cannot hold a hidden '
+      'override', (tester) async {
+    final calls = <(ParameterSnapshot, double)>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DefaultTabController(
+          length: 2,
+          child: Scaffold(
+            appBar: AppBar(
+              bottom: const TabBar(
+                tabs: [
+                  Tab(text: 'Motions'),
+                  Tab(text: 'Parameters'),
+                ],
+              ),
+            ),
+            body: TabBarView(
+              children: [
+                const Center(child: Text('motions')),
+                ParameterPanel(
+                  parameters: [parameterSnapshot()],
+                  onOverrideChanged: (parameter, normalized) =>
+                      calls.add((parameter, normalized)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Parameters'));
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(Slider), const Offset(40, 0));
+    await tester.pump();
+    expect(find.text('1 pinned / 1'), findsOneWidget);
+
+    // The control sheet hosts the panel in a TabBarView, whose offscreen page
+    // is normally disposed. Keep-alive must retain the session pin; otherwise
+    // the panel comes back showing "0 pinned" while the runtime still applies
+    // the override, and the user cannot release it from this sheet.
+    await tester.tap(find.text('Motions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Parameters'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1 pinned / 1'), findsOneWidget);
+    expect(calls, isNotEmpty);
+  });
+
   testWidgets('a pinned parameter shows its value and can be released', (
     tester,
   ) async {

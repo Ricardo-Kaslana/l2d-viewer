@@ -1655,12 +1655,21 @@ void _showControlSheet(
                                     .triggerMotion(group);
                                 Navigator.of(sheetContext).pop();
                               },
+                              // These flows outlive the sheet: each one awaits a
+                              // file picker or dialog before it reads a
+                              // provider. Passing the sheet's `tabRef` would
+                              // make that read throw
+                              // "Cannot use ref after the widget was disposed"
+                              // once the pop above unmounts the Consumer, so
+                              // they use the page-level `ref` instead — the
+                              // same ref the wide layout uses for its inline
+                              // motion panel.
                               onImport: () {
                                 Navigator.of(sheetContext).pop();
                                 unawaited(
                                   runMotionImportFlow(
                                     context: context,
-                                    ref: tabRef,
+                                    ref: ref,
                                   ),
                                 );
                               },
@@ -1669,7 +1678,7 @@ void _showControlSheet(
                                 unawaited(
                                   renameImportedMotionGroup(
                                     context: context,
-                                    ref: tabRef,
+                                    ref: ref,
                                     currentName: name,
                                   ),
                                 );
@@ -1679,7 +1688,7 @@ void _showControlSheet(
                                 unawaited(
                                   deleteImportedMotionGroup(
                                     context: context,
-                                    ref: tabRef,
+                                    ref: ref,
                                     currentName: name,
                                   ),
                                 );
