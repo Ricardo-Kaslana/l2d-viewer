@@ -44,6 +44,13 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Changed
 
+- Model playback now uses Mocari's motion manager and animator: motions
+  crossfade by priority, the idle group resumes after a triggered motion
+  finishes, and eye-blink and breathing controllers run continuously. The
+  animator also carries a look-at controller that stays centred until the host
+  feeds it a pointer target. Parameters are re-evaluated from model defaults
+  every frame, which is the Cubism update order; the Viewer exposes no manual
+  parameter controls, so nothing a user set is lost.
 - The vendored Mocari runtime moved from 0.4.0 to 0.4.2. Upstream now provides
   incremental mesh updates, deformer evaluation order, and the Cubism
   out-of-range disable mechanism, so two local patches retired and the rest

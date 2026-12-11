@@ -15,7 +15,7 @@ use mocari::{
     core::Matrix44,
     motion::load_motion,
     render::wgpu::{WgpuLive2dRenderer, WgpuModelRenderer, WgpuTexture},
-    MotionPlayer,
+    ModelAnimator, MotionPlayer, MotionPriority,
 };
 
 use crate::error::{HostError, LoadErrorKind, RenderErrorKind};
@@ -84,7 +84,12 @@ pub struct Stage {
     /// `fit * gesture`, composed analytically on the CPU and uploaded by the
     /// model renderer each frame.
     pub fit_matrix: Matrix44,
-    pub motion_player: Option<MotionPlayer>,
+    /// Mocari's animation pipeline: motion manager, procedural controllers,
+    /// expression manager, and the ordered runtime update.
+    pub animator: ModelAnimator,
+    /// Native group index the idle animation resumes from after a triggered
+    /// motion ends. `None` when the model ships no motions.
+    pub idle_group_index: Option<usize>,
     pub motion_groups: Vec<MotionGroupCache>,
     pub motion_group_index: usize,
     pub fit_scale_x: f32,
@@ -274,13 +279,24 @@ impl Live2dRenderer {
             .iter()
             .position(|g| g.name == "idle")
             .unwrap_or(0);
-        let player = if native_group_count > 0 {
-            motion_groups
-                .get(motion_group_index)
-                .and_then(|g| g.motions.first().map(|md| MotionPlayer::new(md.clone())))
-        } else {
-            None
+        let idle_group_index = (native_group_count > 0).then_some(motion_group_index);
+        // The procedural controllers match Mocari's own example and the Cubism
+        // viewer: blink and breath are always on, look-at stays centred until
+        // the host feeds it a pointer target. Each controller is a no-op when
+        // the model has no matching parameter group.
+        let mut animator = ModelAnimator {
+            eye_blink: Some(mocari::EyeBlink::default()),
+            breath: Some(mocari::Breath::default()),
+            look_at: Some(mocari::LookAt::default()),
+            ..Default::default()
         };
+        if let Some(index) = idle_group_index {
+            if let Some(motion) = motion_groups.get(index).and_then(|g| g.motions.first()) {
+                animator
+                    .motions
+                    .play(MotionPlayer::new(motion.clone()), MotionPriority::Idle);
+            }
+        }
 
         let version = rt.model().version();
         let motion_group_names = motion_groups.iter().map(|g| g.name.clone()).collect();
@@ -296,7 +312,8 @@ impl Live2dRenderer {
             model,
             model_size: (win_w, win_h),
             fit_matrix: fit,
-            motion_player: player,
+            animator,
+            idle_group_index,
             motion_groups,
             motion_group_index,
             fit_scale_x: fit.scale_x(),
@@ -369,11 +386,18 @@ impl Live2dRenderer {
                     .position(|g| g.name == "idle")
                     .unwrap_or(0);
                 stage.motion_group_index = fallback;
-                stage.motion_player = stage
+                stage.animator.motions.stop_all();
+                let motion = stage
                     .motion_groups
                     .get(fallback)
                     .filter(|g| g.source == MotionGroupSource::Model)
-                    .and_then(|g| g.motions.first().map(|md| MotionPlayer::new(md.clone())));
+                    .and_then(|g| g.motions.first().cloned());
+                if let Some(motion) = motion {
+                    stage
+                        .animator
+                        .motions
+                        .play(MotionPlayer::new(motion), MotionPriority::Idle);
+                }
             }
         }
 
@@ -406,9 +430,12 @@ impl Live2dRenderer {
             return;
         };
         stage.motion_group_index = idx;
-        let g = &stage.motion_groups[idx];
-        if let Some(md) = g.motions.first() {
-            stage.motion_player = Some(MotionPlayer::new(md.clone()));
+        let motion = stage.motion_groups[idx].motions.first().cloned();
+        if let Some(motion) = motion {
+            stage
+                .animator
+                .motions
+                .play(MotionPlayer::new(motion), MotionPriority::Normal);
         }
     }
 
@@ -421,15 +448,28 @@ impl Live2dRenderer {
         if stage.motion_groups.is_empty() {
             return;
         }
-        let g = &mut stage.motion_groups[stage.motion_group_index];
-        g.file_index += 1;
-        if g.file_index >= g.motions.len() {
-            g.file_index = 0;
-            stage.motion_group_index = (stage.motion_group_index + 1) % stage.motion_groups.len();
-        }
-        let g = &stage.motion_groups[stage.motion_group_index];
-        let md = g.motions[g.file_index].clone();
-        stage.motion_player = Some(MotionPlayer::new(md));
+        let index = stage.motion_group_index;
+        let wrapped = {
+            let group = &mut stage.motion_groups[index];
+            group.file_index += 1;
+            if group.file_index >= group.motions.len() {
+                group.file_index = 0;
+                true
+            } else {
+                false
+            }
+        };
+        let (group_index, file_index) = if wrapped {
+            ((index + 1) % stage.motion_groups.len(), 0)
+        } else {
+            (index, stage.motion_groups[index].file_index)
+        };
+        stage.motion_group_index = group_index;
+        let motion = stage.motion_groups[group_index].motions[file_index].clone();
+        stage
+            .animator
+            .motions
+            .play(MotionPlayer::new(motion), MotionPriority::Normal);
     }
 
     // ------------------------------------------------------------------
@@ -514,22 +554,20 @@ impl Live2dRenderer {
             .as_mut()
             .ok_or(HostError::Render(RenderErrorKind::NoModel))?;
 
-        // Motion player tick + apply
-        if let Some(ref mut player) = stage.motion_player {
-            player.tick(dt);
-            player.apply(&mut stage.runtime);
+        // Mocari's animator owns the ordered update sequence: reset to model
+        // defaults, apply queued motions, run the procedural controllers (eye
+        // blink, breath, look-at), apply overrides, physics, pose, and finally
+        // rebuild the meshes. Do not hand-sequence runtime calls here again.
+        let animator_failed = stage.animator.update(&mut stage.runtime, dt).is_none();
+        if stage.animator.motions.is_empty() {
+            // Resume the idle loop once a triggered motion has finished.
+            play_idle_motion(
+                &mut stage.animator,
+                &stage.motion_groups,
+                stage.idle_group_index,
+            );
         }
-
-        // Pose fade must run after motion (it reads the parameters motion
-        // just wrote) so pose3 groups swap variants instead of drawing
-        // every member at once.
-        stage.runtime.apply_pose(dt);
-
-        // Physics evaluates oscillators over current parameter values.
-        stage.runtime.apply_physics(dt);
-
-        // Rebuild deformable meshes after motion/physics wrote parameters.
-        if stage.runtime.update_meshes().is_none() {
+        if animator_failed {
             self.update_mesh_warn_count += 1;
             if self.update_mesh_warn_count == 1 || self.update_mesh_warn_count.is_multiple_of(300) {
                 log::warn!(
@@ -922,6 +960,23 @@ impl Live2dRenderer {
 /// Append imported groups to `target`, skipping invalid/duplicate names and
 /// groups whose files all fail to parse. Warnings are user-adjacent strings
 /// without full filesystem paths.
+/// Starts the model's idle motion when nothing else is playing.
+fn play_idle_motion(
+    animator: &mut ModelAnimator,
+    groups: &[MotionGroupCache],
+    idle_group_index: Option<usize>,
+) {
+    let Some(group) = idle_group_index.and_then(|index| groups.get(index)) else {
+        return;
+    };
+    let Some(motion) = group.motions.first() else {
+        return;
+    };
+    animator
+        .motions
+        .play(MotionPlayer::new(motion.clone()), MotionPriority::Idle);
+}
+
 fn append_imported_motion_groups(
     target: &mut Vec<MotionGroupCache>,
     imported: &[ImportedMotionGroup],
@@ -966,6 +1021,28 @@ fn append_imported_motion_groups(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_helper_starts_the_idle_motion_only_when_configured() {
+        let motion = mocari::json::Motion3::from_json_str(
+            r#"{"Version":3,"Meta":{"Duration":1.0,"Fps":30,"Loop":true,"CurveCount":1,"TotalSegmentCount":1,"TotalPointCount":0,"UserDataCount":0,"TotalUserDataSize":0},"Curves":[{"Target":"Parameter","Id":"ParamAngleX","Segments":[0,0,0,1,1]}]}"#,
+        )
+        .expect("motion parses");
+        let groups = vec![MotionGroupCache {
+            name: "idle".to_string(),
+            motions: vec![motion],
+            file_index: 0,
+            source: MotionGroupSource::Model,
+        }];
+
+        let mut animator = ModelAnimator::default();
+        play_idle_motion(&mut animator, &groups, Some(0));
+        assert!(!animator.motions.is_empty());
+
+        let mut unconfigured = ModelAnimator::default();
+        play_idle_motion(&mut unconfigured, &groups, None);
+        assert!(unconfigured.motions.is_empty());
+    }
 
     #[test]
     fn append_imported_groups_rejects_duplicates_and_keeps_valid_files() {

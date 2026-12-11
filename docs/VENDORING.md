@@ -415,10 +415,10 @@ Remaining work, in order:
 2. Run the asset-gated gates with a licensed model and record the manual GPU
    and Android checks before a release tag (V8). The 0.4.2 port was verified
    model-less.
-3. Wire the remaining 0.4.2 capabilities (motion manager priorities/events,
-   parameter repeat flags, `ModelAnimator`). Offscreen compositing and blend
-   shapes are integrated; the rest are product features, not upgrade
-   requirements.
+3. Wire the remaining 0.4.2 capabilities: parameter repeat flags in the UI,
+   look-at pointer input, lip sync, and motion events (sound cues). Offscreen
+   compositing, blend shapes, the motion manager, and the animator's
+   blink/breath controllers are integrated.
 
 ## Appendix A — Mocari facts
 

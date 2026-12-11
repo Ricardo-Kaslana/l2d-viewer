@@ -177,9 +177,10 @@ this tree as ours, new crate as theirs) with line endings normalized.
 | 0.4.1 | 2026-11-13 | `29a4792f…` | folded into the 0.4.2 rehearsal | superseded by 0.4.2 |
 | 0.4.2 | 2026-12-05 | `7146a333…` | 9 files, 44 conflict hunks; four local patches absorbed | adopted 2026-12-11 |
 
-0.4.2 also ships a motion manager and parameter repeat flags that the host
-does not consume yet; blend shapes are evaluated inside the mesh build, so
-they already affect rendering. Offscreen compositing is used now.
+0.4.2 also ships parameter repeat flags that the host does not expose yet;
+blend shapes are evaluated inside the mesh build, offscreen compositing is used
+by the renderer, and the motion manager drives playback through
+`ModelAnimator`.
 
 ## Upgrading
 

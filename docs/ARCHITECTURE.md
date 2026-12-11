@@ -24,9 +24,10 @@ bridge moves control calls and frame events across the boundary.
    its path and the Viewer calls `RendererHandle.loadModel`.
 3. Rust validates textures before handing the model to Mocari, builds GPU
    resources, and starts the platform frame loop.
-4. Each tick evaluates motions/physics, updates meshes, draws the model
-   (masks, offscreen layers, and the model pass are encoded by Mocari's model
-   renderer), then presents or copies the frame.
+4. Each tick runs Mocari's `ModelAnimator` (reset to defaults, motions,
+   blink/breath/look-at, overrides, physics, pose, mesh rebuild), draws the
+   model (masks, offscreen layers, and the model pass are encoded by Mocari's
+   model renderer), then presents or copies the frame.
 5. Flutter receives a `FrameEvent.updated` with a texture id/handle and paints
    it with `Texture`.
 
