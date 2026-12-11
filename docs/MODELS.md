@@ -171,8 +171,8 @@ stress list. When nothing resolves (no config, an unreadable config, or a
 and exits `2`.
 
 A failure here means the model does not load in the viewer either. Recent
-findings went into the vendored patches: 248 of 248 local AzurLane models load
-since `0006` stops a degenerate glue entry from failing the whole model
+findings went into the vendored patches: 248 of 248 models in the local corpus
+load since `0006` stops a degenerate glue entry from failing the whole model
 (`third_party/mocari/UPSTREAM.md`).
 
 ## Remote catalogs

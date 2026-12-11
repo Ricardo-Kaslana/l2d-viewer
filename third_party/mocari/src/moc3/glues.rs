@@ -388,7 +388,7 @@ mod tests {
     }
 
     /// A glue whose two ends name the same drawable is a degenerate authoring
-    /// leftover (`qibolin_2` in the AzurLane corpus has one). The entry has no
+    /// leftover (one model in the local corpus has one). The entry has no
     /// effect, so it must be skipped rather than fail the whole model load.
     #[test]
     fn degenerate_self_glue_entries_are_skipped() {

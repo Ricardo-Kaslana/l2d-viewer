@@ -60,8 +60,8 @@ The application ships without models; see
 
 - Loads standard Cubism `*.model3.json` models, `.moc3` data, textures,
   motions, and physics.
-- Renders with a native Rust/wgpu pipeline, preserving Mocari's two-pass
-  mask/model rendering and draw order.
+- Renders with a native Rust/wgpu pipeline through Mocari's renderer,
+  preserving clipping-mask passes, offscreen compositing, and draw order.
 - Windows: renders into a D3D12 shared texture and displays it in Flutter
   through `Texture`.
 - Android: renders directly to a Flutter `SurfaceTexture` through a Vulkan
@@ -70,8 +70,9 @@ The application ships without models; see
 - Downloads remote ZIP packages with SHA-256 verification, path-traversal
   rejection, size limits, safe extraction, and atomic installation.
 - Persists settings, remembers the last model, and supports zoom, pan, full
-  screen, a fullscreen no-UI mode, motion selection, motion import from local
-  `*.motion3.json` files, and a configurable FPS cap.
+  screen, a fullscreen no-UI mode, pointer-driven gaze, a per-parameter panel
+  with manual pins and repeat overrides, motion selection, motion import from
+  local `*.motion3.json` files, and a configurable FPS cap.
 - Ships with no Live2D model assets. You bring a model you are licensed to use.
 
 ## Keyboard shortcuts
@@ -134,8 +135,9 @@ could not be established.
 - Put a model you have the right to use in a local folder and add that folder
   under **Settings → Custom model paths**.
 - Or self-host a package catalog and use **Remote models**.
-- Tests and the `render_poc` example can use a local model through
-  `L2D_TEST_MODEL`.
+- Tests resolve a local model from the git-ignored `test-models.json` or from
+  `L2D_TEST_MODEL`; `render_poc` takes a `.model3.json` path as its first
+  argument, or reads `L2D_RENDER_MODEL`.
 - Never commit a model, texture, motion, or audio file unless you can prove
   its redistribution license.
 
@@ -276,7 +278,7 @@ See [`server/README.md`](server/README.md) and [`SECURITY.md`](SECURITY.md).
 
 ```text
 crates/mocari_host/          Rust host API, renderer, platform bridges
-crates/mocari_host/examples/ bare_triangle and render_poc
+crates/mocari_host/examples/ bare_triangle, render_poc, test_models, sweep_models
 third_party/mocari/          Vendored runtime; see UPSTREAM.md
 app/                         Flutter shell and native Android/Windows runners
 app/lib/src/rust/            Generated FRB Dart bindings

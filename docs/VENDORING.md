@@ -66,8 +66,9 @@ Rules are numbered so reviews and postmortems can cite them.
   and rendering semantics only. App behavior (fitting, gestures, frame
   lifecycle, platform surfaces) belongs to `crates/mocari_host/`.
 - **V7 — Compliance holds.** `LICENSE` and copyright notices stay intact,
-  nothing is published to crates.io, and the public-tree check gains no new
-  violations. It currently reports pre-existing false positives (section 13).
+  nothing is published to crates.io, and the public-tree check passes. Its
+  allowlist covers only documented placeholder paths and the local index ignore
+  entry (section 13).
 - **V8 — Evidence matches the layer.** A model-less CI run is not evidence of
   GPU or real-model coverage; those gates are recorded manually.
 
@@ -233,9 +234,12 @@ Classify every changed upstream file against the ledger:
 Then run a throwaway three-way merge to get a number, not a feeling: base =
 old crate, ours = vendored tree, theirs = new crate. Record conflicting files
 and hunk counts in the upgrade PR. For 0.4.0 → 0.4.2 that measured 9 files and
-44 hunks, but four of the six local patches were already implemented upstream,
-so the merge over-counted the port. Read each conflict against the patch table
-before estimating effort: absorbed patches are deleted, not merged.
+44 hunks, but 0.4.2 already implemented four of the mechanisms the six old
+patches carried — upload gating, the keyform slot rewrite, the out-of-range
+disable, and incremental mesh update — spread over three patch files (`0004`,
+`0005`, `0006`), so the merge over-counted the port. Read each conflict against
+the patch table before estimating effort: absorbed patches are deleted, not
+merged.
 
 **B3 — Rebase or port.**
 - `git rebase --onto upstream/<new> upstream/<old>` on the patch branch, or
@@ -291,11 +295,11 @@ Wired today:
   and the patch series; `--verify` compares without writing. Run by the
   `vendor-replay` CI job on every push and pull request.
 
-Known gap: that check currently fails on `HEAD` for two reasons unrelated to
-this policy — its private-path pattern matches documented placeholders (the
-Windows home-path examples quoted in `README.md` and `docs/ARCHITECTURE.md`), and
-it flags the `.codegraph/` entry in `.gitignore`. Fix the pattern or the allowlist before
-treating it as a hard release gate; do not delete required checks to silence it.
+The check passes on the current tree. Its pattern still flags private paths,
+proprietary asset names, and internal tooling directories; the only exemptions
+are the documented Windows placeholders (`C:\Users\<user>` and the
+`C:\Users\alice` test fixture) and the `.codegraph/` ignore entry, which is
+local tooling config. Do not widen that allowlist to silence a real finding.
 
 Recommended next steps, each a small, isolated commit:
 
@@ -395,14 +399,16 @@ is how a fork rots.
   tree byte for byte (78 files compared), and every stage keeps
   `cargo check --lib` green. The reconstructed tree passes
   `cargo test --manifest-path third_party/mocari/Cargo.toml --lib`
-  (8 passed, 6 ignored), and `--features wgpu` adds the four texture tests
-  (12 passed, 6 ignored).
+  (9 passed, 6 ignored), and `--features wgpu` adds the four texture tests
+  (13 passed, 6 ignored).
 - The 0.4.2 port dropped `0004-renderer-buffer-uploads` (except its mip chain,
   now patch `0004`) and `0006-incremental-mesh-update`, and shrank the old
   `0005-mesh-slot-evaluation` to the tolerance and part-cascade delta. The host
   adopted Mocari's `WgpuModelRenderer` for offscreen compositing instead of
-  carrying a vendor counter-patch. Local delta fell from 1688 to 540 inserted
-  lines; `UPSTREAM.md` lists what upstream absorbed and what the host must not
+  carrying a vendor counter-patch. Local delta fell from 1688 inserted lines at
+  0.4.0 to 595 inserted and 145 deleted across 13 files now (same measurement:
+  `src/`, `tests/`, `examples/`, `Cargo.toml` against the extracted crate);
+  `UPSTREAM.md` lists what upstream absorbed and what the host must not
   regress.
 - The out-of-range tolerance keeps model-free coverage: four unit tests pin the
   single/multi-key boundary asymmetry and the snap epsilon, and one parts test
@@ -450,7 +456,7 @@ diffs; record what was reviewed in `UPSTREAM.md` rather than trusting memory.
 | Degenerate glue entries (both ends name the same drawable) are skipped instead of failing the whole load | `moc3/glues.rs`, `0006` | `glues::tests::degenerate_self_glue_entries_are_skipped`; corpus sweep loads 248/248 |
 | Full mip chain with alpha-weighted filtering, trilinear minification | `render/wgpu/{texture,pipeline}.rs`, `0004` | `texture::tests`, `MipmapFilterMode::Linear` in `pipeline.rs` |
 | Incremental mesh update equals a full rebuild | upstream 0.4.2 (`moc3/mesh_build.rs`, `runtime.rs`) | `tests/runtime.rs::incremental_glue_updates_match_fresh_instances_without_refreshing_every_mesh` (asset-gated) |
-| Two-pass rendering: mask pass before model pass, clipping and draw order preserved | `crates/mocari_host/src/render/`, Mocari clipping | `docs/ARCHITECTURE.md` rendering invariants |
+| Draw order and clipping preserved: mask passes, offscreen group compositing, then the model pass, all inside `WgpuModelRenderer` | `crates/mocari_host/src/render/`, Mocari `render/wgpu` | `docs/ARCHITECTURE.md` rendering invariants |
 | No bundled model assets; no extraction | vendor crate and app | `AGENTS.md`, `scripts/check-public-tree.sh` |
 
 An upgrade that changes any row here without a matching test change is a

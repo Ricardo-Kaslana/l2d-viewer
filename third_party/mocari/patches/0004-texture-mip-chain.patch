@@ -6,7 +6,7 @@ Change: build a full mip chain at upload time with straight-alpha weighted box
 filtering, and switch minification to trilinear sampling. A plain average would
 bleed the color of fully transparent texels into edge mips.
 Why here: the host draws the model at arbitrary window scale, so sampling
-quality is consumed directly by the two-pass renderer.
+quality is consumed directly by the renderer.
 Tests: texture::{full_mip_level_count_covers_chain_to_one_pixel,
        next_mip_weights_color_by_alpha,
        next_mip_fully_transparent_averages_plain_color,

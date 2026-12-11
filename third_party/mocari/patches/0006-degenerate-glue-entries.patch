@@ -5,8 +5,8 @@ same drawable on both ends. `apply_glue_to_mesh_pair` rejects that pair
 explicitly, `ModelRuntime::new` propagates the `None` through `update_meshes`,
 and `load_model_runtime` reports the whole model as "failed to build drawable
 meshes". One authoring leftover therefore makes an otherwise loadable model
-unloadable: model 1 of the 248 in the local AzurLane corpus (`qibolin_2`)
-fails only because glue index 3 names drawable 98 on both ends.
+unloadable: one model in a 248-model local corpus fails only because glue index
+3 names drawable 98 on both ends.
 Change:  skip a glue entry whose two ends are the same drawable, before the
 changed-set filter and the intensity interpolation, and keep the private
 `apply_glue_to_mesh_pair` guard as its own contract check.
@@ -17,7 +17,7 @@ cannot filter the entry, and upstream's `mutable_pair` also returns `None` for
 `a == b`, so tolerating the entry needs a decision at the application site.
 Tests:   moc3::glues::tests::degenerate_self_glue_entries_are_skipped (fails
          without this patch: `None` instead of `Some(())`);
-         `crates/mocari_host/examples/sweep_models.rs` loads `qibolin_2` with
+         `crates/mocari_host/examples/sweep_models.rs` loads that model with
          this patch applied (asset-gated, local only).
 Upstream: local-only; the reference runtime ignores a self-glued entry
 Refs:    third_party/mocari/UPSTREAM.md (0006)
@@ -68,7 +68,7 @@ index 08567e1..1fbb54a 100644
 +    }
 +
 +    /// A glue whose two ends name the same drawable is a degenerate authoring
-+    /// leftover (`qibolin_2` in the AzurLane corpus has one). The entry has no
++    /// leftover (one model in the local corpus has one). The entry has no
 +    /// effect, so it must be skipped rather than fail the whole model load.
 +    #[test]
 +    fn degenerate_self_glue_entries_are_skipped() {

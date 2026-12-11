@@ -51,7 +51,7 @@ crate because upstream ships a few CRLF files.
 
 | Patch | Scope | Tests | Upstream |
 | --- | --- | --- | --- |
-| `0001-asset-gated-test-fixtures` | `test_support.rs`, four test modules | vendor lib tests (8 passed, 6 ignored) | local-only (test hygiene) |
+| `0001-asset-gated-test-fixtures` | `test_support.rs`, four test modules | vendor lib tests (9 passed, 6 ignored) | local-only (test hygiene) |
 | `0002-build-metadata` | `Cargo.toml` (`[workspace]` + hand manifest) | `cargo check --lib` | local-only (packaging) |
 | `0003-negative-mask-placeholders` | `moc3/drawable.rs`, `tests/moc3_art_meshes.rs` | `drops_negative_mask_indices_from_drawable_mesh`, `drops_all_negative_masks_leaving_drawable_unmasked` | local-only |
 | `0004-texture-mip-chain` | `render/wgpu/{texture,pipeline}.rs` | `texture::tests` (four unit tests, `--features wgpu`) | local-only (quality) |
@@ -118,7 +118,7 @@ private pair guard stays as its own contract check, and `connect_dependencies`
 needs no change because a self-edge only makes a drawable depend on its own
 update.
 
-Evidence: in a local AzurLane corpus, 247 of 248 models loaded and `qibolin_2`
+Evidence: in a local model corpus, 247 of 248 models loaded, and one model
 failed only because glue index 3 names drawable 98 on both ends. With `0006` it
 loads (motions=15, parameters=152) and the corpus is 248/248. The unit test
 fails without the patch (`None` instead of `Some(())`); the corpus run is
@@ -166,9 +166,11 @@ assets to be placed in the gitignored `third_party/mocari/assets/` directory.
 
 - **Rehearsal.** A throwaway three-way merge (0.4.0 as base, the old patched
   tree as ours, 0.4.2 as theirs) reported 9 conflicting files and 44 hunks.
-  The number overstated the work: 0.4.2 already implements four of the six
-  old patches, so a mechanical merge would have produced duplicate mechanisms
-  rather than a port.
+  The number overstated the work: 0.4.2 already implements four of the
+  mechanisms those patches carried — upload gating, the keyform slot rewrite,
+  the out-of-range disable, and incremental mesh update — across three of the
+  six patch files (`0004`, `0005`, `0006`), so a mechanical merge would have
+  produced duplicate mechanisms rather than a port.
 - **Method.** Curated re-application per patch on a scratch git history: the
   pristine 0.4.2 commit, then one commit per surviving patch, exported with
   `git diff` and replayed by `scripts/vendor-mocari.sh`. Conflicts never
@@ -176,13 +178,15 @@ assets to be placed in the gitignored `third_party/mocari/assets/` directory.
 - **Result.** Six patches became five: two retired
   (`0004-renderer-buffer-uploads`, `0006-incremental-mesh-update`), one shrank
   to the tolerance and part-cascade delta (`0005`), and the mip chain survived
-  as the new `0004`. Local delta fell from 1688 inserted lines to 540 inserted
-  / 146 deleted across 12 files.
+  as the new `0004`. Local delta is 595 inserted and 145 deleted lines across
+  13 files, measured 2026-12-12 against the extracted crate over `src/`,
+  `tests/`, `examples/`, and `Cargo.toml`, down from 1688 inserted lines at
+  0.4.0.
 - **After the port.** `0006-degenerate-glue-entries` was added on 2026-12-11
   from a corpus sweep finding, so the tree now carries six patches; the table
   above is the current list, this record is history.
 - **Gates.** `bash scripts/vendor-mocari.sh --verify`,
-  `cargo test --manifest-path third_party/mocari/Cargo.toml --lib` (8 passed,
+  `cargo test --manifest-path third_party/mocari/Cargo.toml --lib` (9 passed,
   6 ignored), the manifest guard, `cargo test --workspace`, `cargo fmt --all`,
   and `cargo clippy --workspace --all-targets -- -D warnings` are green.
 - **Not run here.** No licensed model was available, so the asset-gated
@@ -197,7 +201,7 @@ this tree as ours, new crate as theirs) with line endings normalized.
 | Release | Published | Git SHA | Rehearsal result | Decision |
 | --- | --- | --- | --- | --- |
 | 0.4.1 | 2026-11-13 | `29a4792f…` | folded into the 0.4.2 rehearsal | superseded by 0.4.2 |
-| 0.4.2 | 2026-12-05 | `7146a333…` | 9 files, 44 conflict hunks; four local patches absorbed | adopted 2026-12-11 |
+| 0.4.2 | 2026-12-05 | `7146a333…` | 9 files, 44 conflict hunks; four mechanisms from three local patches absorbed | adopted 2026-12-11 |
 
 Every 0.4.2 capability the Viewer needs is now in use: blend shapes are
 evaluated inside the mesh build, offscreen compositing is driven through

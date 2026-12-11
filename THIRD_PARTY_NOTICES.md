@@ -19,9 +19,10 @@ texts shipped with those components.
 
 The vendored copy is patched to derive Cubism's out-of-range tolerance from the
 model's parameter metadata (including the part-level hide cascade upstream
-omits), to tolerate negative drawable-mask placeholders, and to build a texture
-mip chain for scaled-down models. These modifications are distributed under the
-same MIT license.
+omits), to tolerate negative drawable-mask placeholders, to build a texture mip
+chain for scaled-down models, and to skip degenerate glue entries instead of
+rejecting the whole model. These modifications are distributed under the same
+MIT license.
 
 ## Rust dependencies
 

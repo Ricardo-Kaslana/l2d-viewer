@@ -26,8 +26,9 @@ The project intends to use semantic versioning for tagged releases.
   model to restore the UI; Esc again leaves fullscreen.
 - The model's gaze now follows the pointer. Hovering the render surface (or
   dragging a finger across it) aims the model's head and eyes at that position;
-  the movement is eased, clamped to the model's gaze range, and recentres when
-  the pointer leaves the surface. Positions are normalized against the surface,
+  the movement is eased, clamped to Mocari's look-at space (±30° head angles
+  and ±1 eye-ball offsets with the default bindings), and recentres when the
+  pointer leaves the surface. Positions are normalized against the surface,
   so window resizing, zoom, and pan do not skew the target.
 - Local real-model testing is now configured once in a git-ignored
   `test-models.json` (documented by `test-models.example.json`). Point
@@ -71,7 +72,7 @@ The project intends to use semantic versioning for tagged releases.
   failed the whole model with "failed to build drawable meshes", so an
   authoring leftover made an otherwise valid model unloadable in the Viewer;
   vendored patch `0006` skips the entry the way the reference runtime does.
-  With it, all 248 models in a local AzurLane library load.
+  With it, all 248 models in a local model library load.
 - On Windows, UI text now uses Microsoft YaHei instead of Segoe UI plus a
   system CJK fallback. Chinese model, motion, and package names no longer
   render with a different weight or glyph shape from the Latin text in the
@@ -93,9 +94,10 @@ The project intends to use semantic versioning for tagged releases.
   crossfade by priority, the idle group resumes after a triggered motion
   finishes, and eye-blink and breathing controllers run continuously. The
   animator's look-at controller is driven by the pointer (see Added).
-  Parameters are re-evaluated from model defaults
-  every frame, which is the Cubism update order; the Viewer exposes no manual
-  parameter controls, so nothing a user set is lost.
+  Parameters are re-evaluated from model defaults every frame, which is the
+  Cubism update order; the parameter panel's manual pins are applied through
+  Mocari's override hook after the controllers and before physics, so a pinned
+  value survives that reset and still feeds physics.
 - The vendored Mocari runtime moved from 0.4.0 to 0.4.2. Upstream now provides
   incremental mesh updates, deformer evaluation order, and the Cubism
   out-of-range disable mechanism, so two local patches retired and the rest
@@ -104,9 +106,10 @@ The project intends to use semantic versioning for tagged releases.
   effects render correctly instead of showing their source drawables. The
   out-of-range tolerance still comes from the model's parameter metadata
   (`10^-decimal_places`), and the negative-mask tolerance and texture mip chain
-  are retained. The crate also ships blend shapes, a motion manager, and
-  parameter repeat flags; blend shapes already affect rendering, the others are
-  not wired into the Viewer yet.
+  are retained. The crate's blend shapes, motion manager, and parameter repeat
+  flags are all in use now: blend shapes enter the mesh build, the animator
+  drives playback, and the parameter panel reads and overrides the repeat flags.
+  Lip sync and motion events stay unexposed while the app has no audio path.
 - The Windows window now enforces a 480dp minimum client width, so it can no
   longer be dragged so narrow that the shell's controls overlap.
 - The Windows window now opens centered in the monitor's work area instead of

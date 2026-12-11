@@ -8,7 +8,7 @@ range invariants on a caller-supplied model.
 Why here: the repository distributes no model assets (docs/VENDORING.md
 section 6, AGENTS.md); this is test hygiene, not runtime behavior.
 Tests: cargo test --manifest-path third_party/mocari/Cargo.toml --lib
-       (8 passed, 6 ignored without a model)
+       (9 passed, 6 ignored without a model)
 Upstream: local-only (assets are excluded from the published crate)
 
 diff --git a/src/lib.rs b/src/lib.rs

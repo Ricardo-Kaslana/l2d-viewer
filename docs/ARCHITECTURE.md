@@ -82,8 +82,8 @@ authoritative again, drop the pins applied locally".
 - Rust creates a D3D12 shared texture with
   `HEAP_FLAG_SHARED | ALLOW_SIMULTANEOUS_ACCESS` in
   `crates/mocari_host/src/render/shared_offscreen.rs`.
-- The two render passes write to a **private** texture. A single
-  `copy_texture_to_texture` copies the result into the shared resource.
+- Mocari's mask, offscreen, and model passes write into a **private** texture.
+  A single `copy_texture_to_texture` copies the result into the shared resource.
 - The runner hands the NT handle to Flutter as a `DxgiSharedHandle`.
 - On resize, Rust creates a new shared resource. Flutter must swap the NT
   handle through the texture channel's `update` method while keeping the same
@@ -109,8 +109,8 @@ authoritative again, drop the pins applied locally".
 These invariants are non-negotiable; they were established by the postmortems
 in `docs/postmortem/`.
 
-1. Acquire a frame, encode both passes, submit, then present (or copy) and
-   schedule the next tick.
+1. Acquire a frame, encode the model passes, submit, then present (or copy)
+   and schedule the next tick.
 2. Mocari's `WgpuModelRenderer` draws the mask passes before the model and
    composites nested offscreen groups; do not split or reorder those passes.
 3. The shared Windows texture is never written by multiple draw calls
@@ -167,7 +167,8 @@ wait for GPU completion.
   `docs/VENDORING.md`. A vendor edit must regenerate
   `third_party/mocari/VENDOR.lock` in the same change.
 - Do not reintroduce the removed built-in model extraction or a fake bundled
-  sample. Test models are supplied through environment variables.
+  sample. Test models come from the git-ignored `test-models.json`, or from
+  `L2D_TEST_MODEL` / `L2D_STRESS_MODELS` for a one-off run.
 
 ## Related documents
 
