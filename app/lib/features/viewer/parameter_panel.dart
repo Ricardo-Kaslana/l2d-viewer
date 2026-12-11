@@ -20,11 +20,13 @@ class ParameterPanel extends StatefulWidget {
     required this.parameters,
     this.modelRepeatOverride,
     this.loading = false,
+    this.error,
     this.onOverrideChanged,
     this.onOverrideCleared,
     this.onRepeatChanged,
     this.onModelRepeatChanged,
     this.onResetAll,
+    this.onRetry,
   });
 
   /// Snapshot of the model's parameters, in model order.
@@ -36,6 +38,12 @@ class ParameterPanel extends StatefulWidget {
 
   /// Whether a snapshot is being fetched (first open, or after a reset).
   final bool loading;
+
+  /// Why the last snapshot fetch failed, or `null` when it succeeded.
+  ///
+  /// Shown instead of an endless spinner: the model keeps rendering, so the
+  /// panel offers a retry rather than taking the renderer down with it.
+  final String? error;
 
   /// Pin a parameter at a normalized `0.0..=1.0` slider position.
   final void Function(ParameterSnapshot parameter, double normalized)?
@@ -54,6 +62,9 @@ class ParameterPanel extends StatefulWidget {
 
   /// Release every manual parameter setting.
   final VoidCallback? onResetAll;
+
+  /// Retry the snapshot fetch after [error].
+  final VoidCallback? onRetry;
 
   @override
   State<ParameterPanel> createState() => _ParameterPanelState();
@@ -172,8 +183,13 @@ class _ParameterPanelState extends State<ParameterPanel>
         _header(theme),
         const Divider(height: 1),
         Expanded(
-          child: widget.loading && widget.parameters.isEmpty
+          child:
+              widget.loading &&
+                  widget.parameters.isEmpty &&
+                  widget.error == null
               ? const Center(child: CircularProgressIndicator())
+              : widget.error != null && widget.parameters.isEmpty
+              ? _errorState(theme)
               : visible.isEmpty
               ? _emptyState(theme, query)
               : ListView.builder(
@@ -273,6 +289,37 @@ class _ParameterPanelState extends State<ParameterPanel>
           message,
           textAlign: TextAlign.center,
           style: theme.textTheme.bodyMedium,
+        ),
+      ),
+    );
+  }
+
+  Widget _errorState(ThemeData theme) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline, color: theme.colorScheme.error, size: 28),
+            const SizedBox(height: 8),
+            Text(
+              'Could not read parameters',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleSmall,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              widget.error!,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            FilledButton.tonal(
+              onPressed: widget.onRetry,
+              child: const Text('Retry'),
+            ),
+          ],
         ),
       ),
     );

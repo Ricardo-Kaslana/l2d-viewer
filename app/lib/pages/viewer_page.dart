@@ -1624,7 +1624,7 @@ void _showControlSheet(
             bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
           ),
           child: SizedBox(
-            height: MediaQuery.sizeOf(context).height * 0.7,
+            height: MediaQuery.sizeOf(sheetContext).height * 0.7,
             child: SafeArea(
               top: false,
               child: Column(
@@ -1648,7 +1648,7 @@ void _showControlSheet(
                               scrollable: true,
                               expand: true,
                               maxHeight:
-                                  MediaQuery.sizeOf(context).height * 0.5,
+                                  MediaQuery.sizeOf(sheetContext).height * 0.5,
                               onTap: (group) {
                                 tabRef
                                     .read(rendererProvider.notifier)
@@ -1666,6 +1666,10 @@ void _showControlSheet(
                               // motion panel.
                               onImport: () {
                                 Navigator.of(sheetContext).pop();
+                                // The sheet route can outlive the viewer page
+                                // (wide shell resized to narrow); the flows
+                                // read the page's provider scope.
+                                if (!context.mounted) return;
                                 unawaited(
                                   runMotionImportFlow(
                                     context: context,
@@ -1675,6 +1679,7 @@ void _showControlSheet(
                               },
                               onRename: (name) {
                                 Navigator.of(sheetContext).pop();
+                                if (!context.mounted) return;
                                 unawaited(
                                   renameImportedMotionGroup(
                                     context: context,
@@ -1685,6 +1690,7 @@ void _showControlSheet(
                               },
                               onDelete: (name) {
                                 Navigator.of(sheetContext).pop();
+                                if (!context.mounted) return;
                                 unawaited(
                                   deleteImportedMotionGroup(
                                     context: context,
@@ -1699,6 +1705,7 @@ void _showControlSheet(
                               loading:
                                   current.isModelLoaded &&
                                   !current.parametersLoaded,
+                              error: current.parametersError,
                               modelRepeatOverride: current.modelRepeatOverride,
                               onOverrideChanged: (parameter, normalized) =>
                                   tabRef
@@ -1727,6 +1734,11 @@ void _showControlSheet(
                                 tabRef
                                     .read(rendererProvider.notifier)
                                     .resetParameterSettings(),
+                              ),
+                              onRetry: () => unawaited(
+                                tabRef
+                                    .read(rendererProvider.notifier)
+                                    .loadParameters(),
                               ),
                             ),
                           ],

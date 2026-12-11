@@ -62,6 +62,19 @@ class _FailingParameterApi extends StubRendererApi {
   }
 }
 
+/// Succeeds for a good path and fails for one marked `broken`, so a failed
+/// load can be exercised after a working model exists.
+class _FailOnBrokenApi extends StubRendererApi {
+  @override
+  Future<ModelLoadResult> loadModel(
+    String path, {
+    List<MotionGroupInput> importedMotions = const [],
+  }) async {
+    if (path.contains('broken')) throw StateError('bad manifest');
+    return super.loadModel(path, importedMotions: importedMotions);
+  }
+}
+
 /// Holds `clearParameterSettings` open so a slider sample can arrive mid-reset.
 class _GatedResetApi extends _RecordingParameterApi {
   final Completer<void> clearGate = Completer<void>();
@@ -130,12 +143,15 @@ void main() {
     expect(loaded.parameters, hasLength(2));
     expect(loaded.parametersLoaded, isTrue);
 
-    // A new model brings its own parameters; the old snapshot (and the pins
-    // that went with it) must not leak.
+    // A new model brings its own parameters: the load kicks off a fresh
+    // fetch, so the old snapshot (and the pins that went with it) must not
+    // survive.
+    api.snapshot = [parameterSnapshot(index: 7, id: 'FreshParam')];
     await notifier.loadModel('/models/other.model3.json');
+    await _drain();
     final reloaded = container.read(rendererProvider);
-    expect(reloaded.parameters, isEmpty);
-    expect(reloaded.parametersLoaded, isFalse);
+    expect(reloaded.parametersLoaded, isTrue);
+    expect(reloaded.parameters.single.id, 'FreshParam');
   });
 
   test('rapid slider samples coalesce per parameter, newest wins', () async {
@@ -260,6 +276,11 @@ void main() {
       reason: 'a failed parameter read must not stop the model from rendering',
     );
     expect(loaded.errorMessage, isNull);
+    expect(
+      loaded.parametersError,
+      isNotNull,
+      reason: 'the panel shows the message and a retry instead of spinning',
+    );
     expect(loaded.parametersLoaded, isFalse);
   });
 
@@ -312,6 +333,50 @@ void main() {
       api.operations.where((op) => op.startsWith('set:2:')),
       isEmpty,
       reason: 'index 2 was queued for the model that just went away',
+    );
+  });
+
+  test('a model load fetches the snapshot for an open panel', () async {
+    final api = _RecordingParameterApi()..snapshot = [parameterSnapshot()];
+    final container = _container(api);
+    final notifier = container.read(rendererProvider.notifier);
+
+    await notifier.loadModel('/models/test.model3.json');
+    await _drain();
+
+    final loaded = container.read(rendererProvider);
+    expect(
+      loaded.parametersLoaded,
+      isTrue,
+      reason:
+          'an Android surface reattach reloads the model while the sheet is '
+          'open; without this fetch the panel waits on a spinner',
+    );
+    expect(loaded.parameters, hasLength(1));
+  });
+
+  test('a failed load keeps the previous model addressable', () async {
+    final container = _container(_FailOnBrokenApi());
+    final notifier = container.read(rendererProvider.notifier);
+
+    await notifier.loadModel('/models/good.model3.json');
+    final before = container.read(rendererProvider);
+    expect(before.isModelLoaded, isTrue);
+    expect(before.currentModelPath, '/models/good.model3.json');
+
+    await notifier.loadModel('/models/broken.model3.json');
+
+    final after = container.read(rendererProvider);
+    expect(after.status, RendererStatus.error);
+    expect(
+      after.isModelLoaded,
+      isTrue,
+      reason: 'the Rust renderer only replaces its stage on success',
+    );
+    expect(
+      after.currentModelPath,
+      before.currentModelPath,
+      reason: 'controls must keep addressing the model that is on screen',
     );
   });
 }

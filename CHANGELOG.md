@@ -76,7 +76,16 @@ The project intends to use semantic versioning for tagged releases.
   model's parameter at the same index, and a slider sample accepted while
   "reset all" was clearing could re-pin a parameter the panel had just shown as
   released. A failed snapshot fetch also no longer puts the Viewer into its
-  error state; the panel keeps its loading state and retries on the next open.
+  error state: the panel shows the message with a Retry button, and a model
+  reload with the sheet open refreshes the list by itself.
+- A model that fails to load no longer disables every control while the
+  previously loaded model keeps rendering. Mocari only replaces its stage on
+  success, so the Viewer keeps addressing the model that is on screen and
+  reports the failure in the error banner.
+- The control sheet sizes itself from its own route context, and the motion
+  import, rename, and delete actions stop when the viewer page has been
+  disposed — for example after the wide window is resized below the narrow
+  breakpoint while the sheet is open.
 - `sweep_models` now reports why no models could be resolved and exits `2`
   instead of dying silently with status 101 when the test-model config is
   missing, unreadable, or points at a folder without models. When the config

@@ -71,9 +71,12 @@ model through Mocari's override hook, not by writing parameter values:
   "Reset all" clears all three layers in one call.
 
 Slider writes are coalesced per parameter in `RendererNotifier`; releases are
-serialized after pending writes so the last drag cannot stick as a pin. Each
-fetch publishes a fresh snapshot list, which the panel reads as "the runtime is
-authoritative again, drop the pins applied locally".
+serialized after pending writes so the last drag cannot stick as a pin. A batch
+is also tied to the runtime it was queued for: a model load drops the queue and
+stops the running batch at its next write, and "Reset all" refuses new samples
+until the clear returns, so a pin cannot land on the next model or after the
+reset. Each fetch publishes a fresh snapshot list, which the panel reads as
+"the runtime is authoritative again, drop the pins applied locally".
 
 ## Windows path
 

@@ -61,6 +61,7 @@ class RendererState {
     this.fps = 0,
     this.parameters = const [],
     this.parametersLoaded = false,
+    this.parametersError,
     this.modelRepeatOverride,
   });
 
@@ -95,6 +96,12 @@ class RendererState {
   /// Whether [parameters] came from a real fetch for the current model.
   final bool parametersLoaded;
 
+  /// Why the last [parameters] fetch failed, or `null` when it succeeded.
+  ///
+  /// Kept out of [status]: a failed snapshot read leaves the model rendering,
+  /// so the panel shows a retry instead of the renderer error banner.
+  final String? parametersError;
+
   /// Model-wide repeat override applied from the parameter panel.
   ///
   /// `null` means the model's authored flags; `true` wraps out-of-range
@@ -118,6 +125,8 @@ class RendererState {
     int? fps,
     List<ParameterSnapshot>? parameters,
     bool? parametersLoaded,
+    String? parametersError,
+    bool clearParametersError = false,
     bool? modelRepeatOverride,
     bool clearModelRepeatOverride = false,
   }) {
@@ -135,6 +144,9 @@ class RendererState {
       fps: fps ?? this.fps,
       parameters: parameters ?? this.parameters,
       parametersLoaded: parametersLoaded ?? this.parametersLoaded,
+      parametersError: clearParametersError
+          ? null
+          : (parametersError ?? this.parametersError),
       modelRepeatOverride: clearModelRepeatOverride
           ? null
           : (modelRepeatOverride ?? this.modelRepeatOverride),
@@ -628,6 +640,10 @@ class RendererNotifier extends StateNotifier<RendererState> {
   /// pinning a parameter of the freshly loaded model at the same index.
   int _parameterEpoch = 0;
 
+  /// Bumped with the runtime too. A snapshot fetch that started for the
+  /// previous model must not publish its list as the new model's parameters.
+  int _parametersEpoch = 0;
+
   /// True while "reset all" clears the runtime. Slider samples that arrive in
   /// that window are dropped: one landing after the clear would re-pin a
   /// parameter the panel has just shown as released.
@@ -753,8 +769,10 @@ class RendererNotifier extends StateNotifier<RendererState> {
     debugLog('[renderer] loadModel: ${pathBasename(path)}');
     // The runtime is about to be replaced: stop applying queued pin writes and
     // let the running flush exit, so an index-addressed write cannot land on
-    // the new model's parameter table.
+    // the new model's parameter table. A snapshot fetch in flight describes the
+    // previous model too.
     _parameterEpoch++;
+    _parametersEpoch++;
     _pendingParameterOverrides.clear();
     _pendingParameterClears.clear();
     await _parameterFlush;
@@ -782,14 +800,21 @@ class RendererNotifier extends StateNotifier<RendererState> {
         // manual pins died with the previous runtime.
         parameters: const [],
         parametersLoaded: false,
+        clearParametersError: true,
         clearModelRepeatOverride: true,
       );
+      // Fetch immediately: an open control sheet would otherwise wait for a
+      // spinner that only a reopen clears (Android surface reattach reloads the
+      // same model while the sheet is up).
+      unawaited(loadParameters());
       await _restoreGesture(path);
     } catch (e) {
       debugLog('[renderer] loadModel: FAILED: ${e.runtimeType}');
       if (!mounted) return;
+      // Mocari only replaces the stage on success, so the previous model is
+      // still rendering. Keep it addressable instead of disabling every
+      // control for a model that is on screen; the banner reports the failure.
       state = state.copyWith(
-        isModelLoaded: false,
         status: RendererStatus.error,
         errorMessage: _rendererErrorText(e),
       );
@@ -1032,18 +1057,26 @@ class RendererNotifier extends StateNotifier<RendererState> {
 
   /// Fetch the parameter snapshot for the parameter panel.
   ///
-  /// Called when the panel opens and after a reset; the panel keeps its own
-  /// local values while a slider is being dragged, so this is not a live
-  /// binding.
+  /// Called when the panel opens, after a reset, and after a model load (so an
+  /// open sheet cannot be left on a spinner by an Android surface reattach).
+  /// The panel keeps its own local values while a slider is being dragged, so
+  /// this is not a live binding.
   Future<void> loadParameters() async {
     if (!mounted) return;
     if (!state.isModelLoaded) {
-      state = state.copyWith(parameters: const [], parametersLoaded: false);
+      state = state.copyWith(
+        parameters: const [],
+        parametersLoaded: false,
+        clearParametersError: true,
+      );
       return;
     }
+    final epoch = _parametersEpoch;
     try {
       final fetched = await _api.getParameters();
-      if (!mounted) return;
+      // A model load replaced the runtime while this fetch was in flight: the
+      // list describes the previous model's parameters.
+      if (!mounted || epoch != _parametersEpoch) return;
       // Always publish a new list instance: the parameter panel treats a
       // changed snapshot identity as "my locally applied pins are stale, the
       // runtime is authoritative again". Reusing the bridge's list object
@@ -1051,12 +1084,15 @@ class RendererNotifier extends StateNotifier<RendererState> {
       state = state.copyWith(
         parameters: List<ParameterSnapshot>.of(fetched),
         parametersLoaded: true,
+        clearParametersError: true,
       );
     } catch (e) {
       // The model keeps rendering; a failed snapshot must not put the whole
-      // renderer into the error state. The panel stays in its loading state and
-      // the next sheet open retries the fetch.
+      // renderer into the error state. The panel shows the message and a retry
+      // button instead of spinning forever.
       debugLog('[renderer] loadParameters failed: $e');
+      if (!mounted || epoch != _parametersEpoch) return;
+      state = state.copyWith(parametersError: _rendererErrorText(e));
     }
   }
 
