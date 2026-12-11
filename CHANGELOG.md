@@ -73,7 +73,9 @@ The project intends to use semantic versioning for tagged releases.
   attempt.
 - `sweep_models` now reports why no models could be resolved and exits `2`
   instead of dying silently with status 101 when the test-model config is
-  missing, unreadable, or points at a folder without models.
+  missing, unreadable, or points at a folder without models. When the config
+  has no `directory`, it says that it is sweeping the fallback selection
+  instead of a library.
 - Models whose glue table contains a degenerate entry — both ends naming the
   same drawable — now load. The vendored runtime rejected such an entry and
   failed the whole model with "failed to build drawable meshes", so an

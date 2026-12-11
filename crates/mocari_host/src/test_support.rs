@@ -20,8 +20,10 @@
 //!
 //! Whole-corpus checks use [`try_sweep_model_paths`]: the same config, but
 //! every model under `directory` instead of the narrowed test/stress
-//! selection. The `sweep_models` example drives it and reports the resolver
-//! error as a usage failure instead of panicking.
+//! selection. [`try_sweep_selection`] also says whether the list came from a
+//! `directory` scan or from the fallback keys. The `sweep_models` example
+//! drives it and reports the resolver error as a usage failure instead of
+//! panicking.
 //!
 //! Resolution is pure enough to test without a model or a GPU: [`resolve_with`]
 //! takes the environment values and the directory to search as arguments.
@@ -249,28 +251,54 @@ pub fn stress_model_paths() -> Vec<PathBuf> {
     }
 }
 
+/// Whole-corpus selection: the models to sweep and whether a `directory`
+/// produced them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SweepSelection {
+    /// Models to load, in sweep order.
+    pub models: Vec<PathBuf>,
+    /// `true` when no `directory` was configured and the other keys (the
+    /// explicit model or stress list) stood in for the library scan.
+    pub from_fallback: bool,
+}
+
 /// Every model discovered under the configured `directory`, for whole-corpus
 /// sweeps (`crates/mocari_host/examples/sweep_models.rs`).
 ///
 /// The explicit `model`/`stress` entries and the `L2D_TEST_MODEL` /
 /// `L2D_STRESS_MODELS` overrides deliberately do not narrow the result: a sweep
 /// answers "does the whole library load", not "does the selected test model
-/// load". When the config lists no directory, the resolved stress list is the
-/// best available answer.
+/// load".
 ///
 /// Fallible on purpose: a sweep tool must report "nothing resolved" (and why)
 /// instead of aborting through a panic, which a caller that silences panics
 /// could turn into a silent failure.
 pub fn try_sweep_model_paths() -> Result<Vec<PathBuf>, TestModelError> {
-    sweep_with(&EnvSources::from_process(), &default_search_root())
+    try_sweep_selection().map(|selection| selection.models)
 }
 
-fn sweep_with(env: &EnvSources, search_root: &Path) -> Result<Vec<PathBuf>, TestModelError> {
+/// Same as [`try_sweep_model_paths`], but also reports whether the list came
+/// from a real `directory` scan or from the fallback keys, so a tool can say
+/// that it is sweeping a selection rather than a library.
+pub fn try_sweep_selection() -> Result<SweepSelection, TestModelError> {
+    sweep_selection_with(&EnvSources::from_process(), &default_search_root())
+}
+
+fn sweep_selection_with(
+    env: &EnvSources,
+    search_root: &Path,
+) -> Result<SweepSelection, TestModelError> {
     let discovered = discover_models(env, search_root)?;
     if !discovered.is_empty() {
-        return Ok(discovered);
+        return Ok(SweepSelection {
+            models: discovered,
+            from_fallback: false,
+        });
     }
-    Ok(resolve_with(env, search_root)?.stress)
+    Ok(SweepSelection {
+        models: resolve_with(env, search_root)?.stress,
+        from_fallback: true,
+    })
 }
 
 /// Scans the config's `directory` only, so a corpus sweep covers the folder
@@ -680,26 +708,48 @@ mod tests {
     }
 
     #[test]
-    fn sweep_with_falls_back_to_the_stress_selection_without_a_directory() {
+    fn sweep_selection_falls_back_and_says_so_without_a_directory() {
         let scratch = Scratch::new();
         let model = scratch.write("models/one.model3.json", "{}");
         scratch.write_config(&format!("{{\"model\": \"{}\"}}", json_path(&model)));
 
+        let selection = sweep_selection_with(&EnvSources::default(), scratch.path()).unwrap();
         assert_eq!(
-            sweep_with(&EnvSources::default(), scratch.path()).unwrap(),
+            selection.models,
             vec![model],
             "without a directory the caller still gets a usable selection"
+        );
+        assert!(
+            selection.from_fallback,
+            "the caller must be able to say it is not sweeping a library"
         );
     }
 
     #[test]
-    fn sweep_with_surfaces_a_broken_config_instead_of_panicking() {
+    fn a_directory_selection_is_not_marked_as_a_fallback() {
+        let scratch = Scratch::new();
+        scratch.write("models/a/a.model3.json", "{}");
+        scratch.write_config(&format!(
+            "{{\"directory\": \"{}\"}}",
+            json_path(&scratch.path().join("models"))
+        ));
+
+        let selection = sweep_selection_with(&EnvSources::default(), scratch.path()).unwrap();
+        assert_eq!(
+            selection.models,
+            vec![scratch.path().join("models/a/a.model3.json")]
+        );
+        assert!(!selection.from_fallback);
+    }
+
+    #[test]
+    fn sweep_selection_surfaces_a_broken_config_instead_of_panicking() {
         let scratch = Scratch::new();
         scratch.write_config("{\"directoy\": \"models\"}");
 
         assert!(
             matches!(
-                sweep_with(&EnvSources::default(), scratch.path()),
+                sweep_selection_with(&EnvSources::default(), scratch.path()),
                 Err(TestModelError::Config { .. })
             ),
             "the sweep example prints this error and exits 2"

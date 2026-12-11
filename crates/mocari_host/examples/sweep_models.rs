@@ -33,17 +33,26 @@ fn main() {
     // Resolve before silencing panics: a bad config is a usage error that must
     // be printed, while a panic from an individual model is reported at the
     // call site below.
-    let models = match mocari_host::test_support::try_sweep_model_paths() {
-        Ok(models) => models,
+    let selection = match mocari_host::test_support::try_sweep_selection() {
+        Ok(selection) => selection,
         Err(error) => {
             eprintln!("cannot resolve test models: {error}");
             std::process::exit(2);
         }
     };
-    if models.is_empty() {
+    if selection.models.is_empty() {
         eprintln!("no models resolved: set \"directory\" in test-models.json");
         std::process::exit(2);
     }
+    if selection.from_fallback {
+        // Without a `directory` the sweep would otherwise look like a library
+        // check while it only walks the explicitly configured models.
+        println!(
+            "no \"directory\" configured; sweeping the {} model(s) the other keys select",
+            selection.models.len()
+        );
+    }
+    let models = selection.models;
     println!("sweeping {} model(s), {frames} frame(s) each", models.len());
 
     // A failing model is one line in the report plus one entry in the summary.

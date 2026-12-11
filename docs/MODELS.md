@@ -166,9 +166,9 @@ summary, and the command exits non-zero, so it works as a corpus gate. Use
 release mode: a debug build spends most of the run decoding `.moc3` files.
 `directory` alone decides the list, so an explicit `model`/`stress` entry does
 not hide models from a sweep; a config without `directory` falls back to the
-stress list. When nothing resolves (no config, an unreadable config, or a
-`directory` that contains no models) the command prints the resolver's message
-and exits `2`.
+stress list and the command says so before it starts. When nothing resolves (no
+config, an unreadable config, or a `directory` that contains no models) the
+command prints the resolver's message and exits `2`.
 
 A failure here means the model does not load in the viewer either. Recent
 findings went into the vendored patches: 248 of 248 models in the local corpus
