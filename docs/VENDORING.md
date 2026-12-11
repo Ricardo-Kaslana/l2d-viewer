@@ -80,8 +80,9 @@ Rules are numbered so reviews and postmortems can cite them.
 | **S2** | Same as S1, with every local patch having an upstream issue or PR, and ≤ 2 remaining | Low | long-term |
 | **S3** | Dedicated fork with allocated maintenance budget | Highest, explicit decision | escape hatch |
 
-The project is at **S1**: six patches, replay verified byte for byte against the
-previous tree. Section 17 records the migration and the remaining gaps.
+The project is at **S1**: six patches on the 0.4.2 baseline, replay verified
+byte for byte against the constructed tree. Section 17 records the migration,
+the 0.4.2 upgrade, and the remaining gaps.
 
 ## 6. Source of truth and layout
 
@@ -180,9 +181,9 @@ Two worked examples from this repository:
   releases triggers section 15.
 - **Size:** above ~400 changed lines, justify it in the header or split it.
 - **Bundling:** if a split would require a non-building intermediate, merge the
-  halves and say why in the header. `0005-mesh-slot-evaluation` records this
-  exception: the slot rewrite and the out-of-range semantics touch the same
-  functions.
+  halves and say why in the header. No patch uses this exception today: the
+  previous `0005-mesh-slot-evaluation` bundle retired with 0.4.2, which
+  implemented the slot rewrite upstream and left a tolerance-only patch.
 
 ## 10. Workflow A — changing the vendored dependency
 
@@ -231,8 +232,10 @@ Classify every changed upstream file against the ledger:
 
 Then run a throwaway three-way merge to get a number, not a feeling: base =
 old crate, ours = vendored tree, theirs = new crate. Record conflicting files
-and hunk counts in the upgrade PR. As a reference point, 0.4.0 → 0.4.2 measured
-9 files and 44 hunks.
+and hunk counts in the upgrade PR. For 0.4.0 → 0.4.2 that measured 9 files and
+44 hunks, but four of the six local patches were already implemented upstream,
+so the merge over-counted the port. Read each conflict against the patch table
+before estimating effort: absorbed patches are deleted, not merged.
 
 **B3 — Rebase or port.**
 - `git rebase --onto upstream/<new> upstream/<old>` on the patch branch, or
@@ -378,29 +381,43 @@ is how a fork rots.
 ## 17. Migration record
 
 **S0 → S1 completed 2026-12-11.**
+**0.4.0 → 0.4.2 upgrade completed 2026-12-11.**
 
-- Six patches under `third_party/mocari/patches/`, ordered by `series`.
+- Six patches under `third_party/mocari/patches/`, ordered by `series`, on the
+  0.4.2 baseline.
 - `scripts/vendor-mocari.sh` and `.ps1` rebuild the tree and support
-  `--verify`; the pinned `mocari-0.4.0.crate` is committed under
-  `upstream/` so replay is hermetic.
+  `--verify`; the pinned `mocari-0.4.2.crate` is committed under `upstream/`
+  so replay is hermetic. The bash loop keeps a final series entry that lacks a
+  trailing newline instead of silently skipping it.
 - CI job `vendor-replay` runs the comparison on every push and pull request.
-- Acceptance held: the series applies to the pristine crate and reproduces the
-  previous tree byte for byte (77 files compared); the reconstructed tree
-  passes `cargo test --manifest-path third_party/mocari/Cargo.toml --lib`.
-- `0005-mesh-slot-evaluation` records the one bundling exception (slot rewrite
-  plus out-of-range semantics); see section 9.
-- The out-of-range semantic now has model-free coverage: four unit tests pin the
+- Acceptance held: the series applies to the pristine crate, reconstructs the
+  tree byte for byte (78 files compared), and every stage keeps
+  `cargo check --lib` green. The reconstructed tree passes
+  `cargo test --manifest-path third_party/mocari/Cargo.toml --lib`
+  (8 passed, 6 ignored), and `--features wgpu` adds the four texture tests
+  (12 passed, 6 ignored).
+- The 0.4.2 port dropped `0004-renderer-buffer-uploads` (except its mip chain,
+  now patch `0004`) and `0006-incremental-mesh-update`, shrank the old
+  `0005-mesh-slot-evaluation` to the tolerance and part-cascade delta, and
+  added `0006-direct-drawable-rendering` because upstream stopped hiding
+  offscreen-owned drawables. Local delta fell from 1688 to 594 inserted lines;
+  `UPSTREAM.md` lists what upstream absorbed and what the host must not
+  regress.
+- The out-of-range tolerance keeps model-free coverage: four unit tests pin the
   single/multi-key boundary asymmetry and the snap epsilon, and one parts test
-  pins the hide cascade. Appendix B is updated.
+  pins the part-hide cascade. Appendix B is updated.
 
 Remaining work, in order:
 
-1. Open the upstream issue or PR for the out-of-range semantic, link it from the
-   patch header and `UPSTREAM.md`, and move the patch from `local-only` to
-   `upstream-issue`.
-2. When upstream 0.4.2 or later is adopted, rebase patch by patch and record
-   the rehearsal numbers as before; the conflict count should now be readable
-   per patch instead of per file.
+1. Open the upstream issue or PR for the parameter-derived tolerance, link it
+   from the `0005` header and `UPSTREAM.md`, and move that patch from
+   `local-only` to `upstream-issue`.
+2. Run the asset-gated gates with a licensed model and record the manual GPU
+   and Android checks before a release tag (V8). The 0.4.2 port was verified
+   model-less.
+3. Decide whether to wire the new 0.4.2 capabilities (blend shapes, offscreen
+   compositing nodes, motion manager) into the host; each is a product feature,
+   not an upgrade requirement.
 
 ## Appendix A — Mocari facts
 
@@ -408,13 +425,13 @@ Remaining work, in order:
 | --- | --- |
 | Upstream | <https://github.com/Eatgrapes/Mocari>, crates.io `mocari` |
 | License | MIT, Copyright (c) 2026 Eatgrapes |
-| Vendored baseline | 0.4.0, published 2026-07-13 |
-| Baseline git SHA | `0a5f39647c9ea8c299d6c284d5f26e824bf76716` |
-| Baseline crate SHA-256 | `bbcaf6c7d9f1c750fd4f4d591912dc512f993ea7dc555afa4080d3767ee14173` |
-| Newer upstream releases | 0.4.1 (2026-11-13, `29a4792…`), 0.4.2 (2026-12-05, `7146a33…`) |
+| Vendored baseline | 0.4.2, published 2026-12-05 |
+| Baseline git SHA | `7146a333ed4926feff8a2da62da5eed7fc84c51e` |
+| Baseline crate SHA-256 | `bbd5383908832a6d680f1c25d21055727cbd598d0b7b685ca767570b02535371` |
+| Older upstream releases | 0.4.0 (2026-07-13, `0a5f396…`), 0.4.1 (2026-11-13, `29a4792…`) |
 | Dependency contract | edition 2024, `wgpu` 30.0.0, optional `wgpu` feature |
 | Integration point | root `Cargo.toml` `[patch.crates-io]` → `third_party/mocari` |
-| Pinned archive | `third_party/mocari/upstream/mocari-0.4.0.crate` (checksum above) |
+| Pinned archive | `third_party/mocari/upstream/mocari-0.4.2.crate` (checksum above) |
 | Patch set | `third_party/mocari/patches/series`, six patches |
 
 Upstream publishes no CHANGELOG, so release notes are derived from crate
@@ -424,9 +441,12 @@ diffs; record what was reviewed in `UPSTREAM.md` rather than trusting memory.
 
 | Behavior | Where | Proof |
 | --- | --- | --- |
-| Cubism out-of-range disable semantics: hide mesh/part/deformer when a bound parameter leaves the key range (± tolerance), cascading through parents | `keyform_bindings`, `mesh_build`, `parts`, `deformers`, `runtime` | `keyform_bindings::tests` (single/multi-key boundaries, snap epsilon, empty band), `parts::tests::out_of_range_part_hides_its_drawables`, per-drawable differential |
+| Cubism out-of-range disable semantics: hide mesh/part/deformer when a bound parameter leaves the key range (± tolerance), cascading through parents | upstream 0.4.2 mechanism (`keyform_bindings`, `mesh_build`, `deformers`); local tolerance and part cascade in `0005` | `keyform_bindings::tests` (single/multi-key boundaries, snap epsilon, empty band), `parts::tests::out_of_range_part_hides_its_drawables`, per-drawable differential |
+| Parameter-derived out-of-range tolerance (`10^-decimal_places`, not a fixed 0.001) | `keyform_bindings` (`snap_epsilon`), `core/keyforms` (`keyform_axis_in_range`) | `keyform_bindings::tests::snap_epsilon_matches_parameter_decimal_places` and the boundary tests |
 | Negative drawable-mask placeholders (`-1` = no mask) are dropped rather than rejected | `moc3/drawable.rs` | `tests/moc3_art_meshes.rs`, `docs/postmortem/2026-08-01-invalid-mask-drawable-index.md` |
-| Incremental mesh update equals a full rebuild | `runtime`, `dependency`, `mesh_build`, `glues` | `tests/incremental_update.rs` (`L2D_TEST_MODEL`) |
+| Full mip chain with alpha-weighted filtering, trilinear minification | `render/wgpu/{texture,pipeline}.rs`, `0004` | `texture::tests`, `MipmapFilterMode::Linear` in `pipeline.rs` |
+| Offscreen-owned drawables stay invisible when the caller draws meshes directly | `runtime.rs` (`set_direct_drawable_rendering`), `0006`; host enables it at load | `runtime::tests::direct_rendering_hides_offscreen_source_drawables` (asset-gated) |
+| Incremental mesh update equals a full rebuild | upstream 0.4.2 (`moc3/mesh_build.rs`, `runtime.rs`) | `tests/runtime.rs::incremental_glue_updates_match_fresh_instances_without_refreshing_every_mesh` (asset-gated) |
 | Two-pass rendering: mask pass before model pass, clipping and draw order preserved | `crates/mocari_host/src/render/`, Mocari clipping | `docs/ARCHITECTURE.md` rendering invariants |
 | No bundled model assets; no extraction | vendor crate and app | `AGENTS.md`, `scripts/check-public-tree.sh` |
 

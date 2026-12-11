@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | Windows render path | Working | Rust/wgpu renders to a D3D12 shared texture and Flutter displays it via `Texture`. Manually verified on a discrete NVIDIA GPU. |
 | Android render path | Working | wgpu Vulkan renders to a Flutter `SurfaceTexture` via `ANativeWindow`. Manually verified on a Mali GPU / Android 10 device. |
-| Rust model runtime | Working | Cubism-compatible parsing, motions, physics, clipping masks, and pose handling use the vendored Mocari 0.4.0 patch. |
+| Rust model runtime | Working | Cubism-compatible parsing, motions, physics, clipping masks, and pose handling use the vendored Mocari 0.4.2 patch set (upgrade verified model-less; asset-gated and GPU checks are manual). |
 | Two-pass rendering | Working | Mask pass before model pass; clipping semantics preserved by Mocari. |
 | Zoom / pan / reset | Working | Viewer gestures and `render_poc` share fit/gesture math. Wheel zoom, drag pan, reset, keyboard shortcuts. |
 | Viewer shortcuts | Working (desktop) | Reset, zoom, arrow pan, tap, motion groups 1-9, FPS, no-UI, fullscreen, and an F1 help dialog. Hardware keyboards on Android are not a tested target. |

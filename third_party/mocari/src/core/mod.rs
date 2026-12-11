@@ -13,7 +13,6 @@ mod keyforms;
 mod math;
 mod parameters;
 mod physics;
-mod smallbuf;
 mod update_order;
 
 pub use art_mesh::{
@@ -36,20 +35,22 @@ pub use interpolation::{
 };
 pub use keyforms::{
     KeyformAxis, KeyformAxisInterval, KeyformRuntimeSlot, compute_keyform_axis_interval,
-    expand_keyform_runtime_slots, for_each_keyform_runtime_slot,
+    expand_keyform_runtime_slots,
 };
+pub(crate) use keyforms::{compute_active_keyform_axis_interval, keyform_axis_in_range};
 pub use math::{
     Matrix44, ModelMatrix, Vector2, degrees_to_radian, direction_to_radian, radian_to_degrees,
     radian_to_direction,
 };
-pub use parameters::{clamp_parameter_value, core_repeat_fold, parameter_dirty};
+pub use parameters::{
+    clamp_parameter_value, core_repeat_fold, parameter_dirty, repeat_parameter_value,
+};
 pub use physics::{
     PhysicsInputAccumulator, PhysicsOptions, PhysicsParticle, PhysicsRange, PhysicsRuntime,
     normalize_physics_parameter, parent_gravity_for_physics_output,
     physics_output_angle_with_parent_gravity, physics_output_translation_x,
     physics_output_translation_y, stabilize_physics_particles, update_physics_particles,
 };
-pub use smallbuf::SmallBuf;
 pub use update_order::{
     ModelUpdateStep, semantic_model_update_order, should_affect_glues, should_blend_glues,
     should_run_offscreen_stage,

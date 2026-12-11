@@ -2,10 +2,11 @@
 resolver = "2"
 members = ["crates/mocari_host"]
 
-# Vendored mocari 0.4.0 with Cubism's out-of-range disable semantics:
-# when any bound parameter falls outside a keyform binding's key range
-# (+/- 10^-decimal_places), the art mesh/part/deformer is hidden instead
-# of clamped to the nearest keyform. Upstream clamps, which drew every
+# Vendored mocari 0.4.2. Upstream implements the Cubism out-of-range disable
+# semantics; this tree keeps the tolerance derived from the model's parameter
+# metadata (+/- 10^-decimal_places) instead of upstream's fixed 0.001, adds
+# the part-level cascade upstream omits, and hides offscreen-owned drawables
+# because the host draws every mesh directly. A fixed 0.001 drew every
 # hand/costume variant at once on parameter-switched multi-variant models.
 [patch.crates-io]
 mocari = { path = "third_party/mocari" }

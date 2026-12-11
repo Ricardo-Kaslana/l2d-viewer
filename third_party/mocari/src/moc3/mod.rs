@@ -7,11 +7,12 @@
 //! use these building blocks directly.
 
 mod art_meshes;
+mod blend_mode;
+mod blend_shapes;
 mod canvas;
 mod compose;
 mod counts;
 mod deformers;
-mod dependency;
 mod draw_order_groups;
 mod drawable;
 mod glues;
@@ -26,10 +27,10 @@ mod parse;
 mod parts;
 
 pub use art_meshes::{Moc3ArtMeshInfo, Moc3ArtMeshes};
+pub use blend_mode::{AlphaBlendMode, ColorBlendMode, Moc3BlendMode};
 pub use canvas::Moc3CanvasInfo;
 pub use counts::Moc3CountInfo;
 pub use deformers::Moc3Deformers;
-pub(crate) use dependency::Moc3DependencyMap;
 pub use draw_order_groups::Moc3DrawOrderGroups;
 pub use drawable::{
     Moc3DrawableBlendMode, Moc3DrawableMesh, Moc3DrawableVertex, build_moc3_drawable_mesh,
@@ -50,6 +51,7 @@ pub use mesh_build::{
     build_moc3_drawable_meshes_with_parameters_and_offscreen_state,
     build_moc3_drawable_meshes_with_parameters_offscreen_and_part_opacities,
 };
-pub use offscreen::Moc3OffscreenInfo;
+pub(crate) use offscreen::Moc3OffscreenScratch;
+pub use offscreen::{Moc3Offscreen, Moc3OffscreenInfo};
 pub use offsets::Moc3SectionOffsets;
 pub use parts::Moc3Parts;

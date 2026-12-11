@@ -9,7 +9,7 @@
 # Usage:
 #   scripts/vendor-mocari.sh            # rebuild third_party/mocari in place
 #   scripts/vendor-mocari.sh --verify   # rebuild in a temp dir and compare
-#   scripts/vendor-mocari.sh --crate path/to/mocari-0.4.0.crate
+#   scripts/vendor-mocari.sh --crate path/to/mocari-<version>.crate
 #   scripts/vendor-mocari.sh --keep     # keep the temp reconstruction
 set -euo pipefail
 
@@ -89,7 +89,9 @@ root="$work/mocari-$version"
 find "$root" -type f \( "${text_exts[@]}" \) -exec sed -i 's/\r$//' {} +
 
 git -C "$root" init -q
-while IFS= read -r name; do
+# `|| [ -n "$name" ]` keeps the last entry when series has no trailing newline;
+# plain `read` returns non-zero at EOF and would silently skip that patch.
+while IFS= read -r name || [ -n "$name" ]; do
   name="$(printf '%s' "$name" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
   case "$name" in ''|'#'*) continue ;; esac
   patch="$vendor/patches/$name"

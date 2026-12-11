@@ -5,19 +5,34 @@
 //! meshes. After changing parameters or applying a player from [`crate::motion`]
 //! or [`crate::expression`], call [`ModelRuntime::update_meshes`] before drawing.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use crate::{
-    core::{PhysicsOptions, PhysicsRuntime, clamp_parameter_value, draw_order_from_raw},
+    core::{
+        PhysicsOptions, PhysicsRuntime, clamp_parameter_value, draw_order_from_raw,
+        repeat_parameter_value,
+    },
     json::{Model3, Physics3, Pose3, copy_pose_link_opacities, update_pose_group_opacities},
     moc3::{
-        Moc3ArtMeshKeyforms, Moc3ArtMeshes, Moc3CanvasInfo, Moc3Deformers, Moc3DependencyMap,
-        Moc3DrawOrderGroups, Moc3DrawableMesh, Moc3Glues, Moc3Ids, Moc3KeyformBindings,
-        Moc3MeshUpdateScratch, Moc3OffscreenInfo, Moc3Parts,
+        Moc3ArtMeshKeyforms, Moc3ArtMeshes, Moc3CanvasInfo, Moc3Deformers, Moc3DrawOrderGroups,
+        Moc3DrawableMesh, Moc3Glues, Moc3Ids, Moc3KeyformBindings, Moc3MeshUpdateScratch,
+        Moc3Offscreen, Moc3OffscreenInfo, Moc3OffscreenScratch, Moc3Parts,
         build_moc3_drawable_meshes_with_parameters_offscreen_and_part_opacities,
         update_moc3_drawable_meshes_with_parameters_offscreen_and_part_opacities,
     },
 };
+
+#[derive(Debug, Clone, Default)]
+struct RuntimeScratch {
+    pose_selection: Vec<f32>,
+    pose_faded: Vec<f32>,
+    drawable_part_opacities: Vec<f32>,
+    draw_orders: Vec<i32>,
+    part_draw_orders: Vec<i32>,
+    part_enabled: Vec<bool>,
+    render_orders: Vec<i32>,
+    offscreen: Moc3OffscreenScratch,
+}
 
 #[derive(Debug, Clone)]
 struct PoseGroup {
@@ -113,40 +128,42 @@ impl<'a> HitAreaInfo<'a> {
 /// Applications usually create this through [`crate::assets::load_model_runtime`]
 /// instead of calling [`new`](Self::new) directly.
 pub struct ModelRuntime {
-    model: Model3,
+    model: Arc<Model3>,
     canvas: Moc3CanvasInfo,
-    art_meshes: Moc3ArtMeshes,
-    art_mesh_keyforms: Moc3ArtMeshKeyforms,
-    deformers: Moc3Deformers,
-    bindings: Moc3KeyformBindings,
-    ids: Moc3Ids,
-    offscreen: Moc3OffscreenInfo,
-    glues: Moc3Glues,
-    parts: Moc3Parts,
-    draw_order_groups: Option<Moc3DrawOrderGroups>,
+    art_meshes: Arc<Moc3ArtMeshes>,
+    art_mesh_keyforms: Arc<Moc3ArtMeshKeyforms>,
+    deformers: Arc<Moc3Deformers>,
+    bindings: Arc<Moc3KeyformBindings>,
+    ids: Arc<Moc3Ids>,
+    offscreen: Arc<Moc3OffscreenInfo>,
+    offscreen_nodes: Vec<Moc3Offscreen>,
+    glues: Arc<Moc3Glues>,
+    parts: Arc<Moc3Parts>,
+    draw_order_groups: Option<Arc<Moc3DrawOrderGroups>>,
     drawable_index: HashMap<String, usize>,
     parameter_index: HashMap<String, usize>,
+    parameter_groups: HashMap<String, Vec<usize>>,
     parameter_values: Vec<f32>,
     parameter_overrides: Vec<Option<f32>>,
+    parameter_repeat_overrides: Vec<Option<bool>>,
+    model_repeat_override: Option<bool>,
+    opacity: f32,
+    direct_drawable_rendering: bool,
     physics: Option<PhysicsRuntime>,
     part_index: HashMap<String, usize>,
     part_opacity_overrides: Vec<Option<f32>>,
     part_opacities: Vec<f32>,
+    part_order: Vec<usize>,
     pose_groups: Vec<PoseGroup>,
     pose_fade_time: f32,
     pose_opacities: Vec<f32>,
     meshes: Vec<Moc3DrawableMesh>,
     mesh_update_scratch: Moc3MeshUpdateScratch,
-    dependency: Moc3DependencyMap,
-    effect_source_indices: Vec<usize>,
-    /// Snapshots of the inputs used by the last successful mesh update; empty
-    /// snapshots force a full re-evaluation.
-    prev_parameter_values: Vec<f32>,
-    prev_drawable_part_opacities: Vec<f32>,
-    drawable_part_opacity_scratch: Vec<f32>,
-    dirty_param_words: Vec<u64>,
-    drawable_dirty: Vec<bool>,
-    glue_dirty: Vec<bool>,
+    last_parameter_values: Vec<f32>,
+    last_pose_opacities: Vec<f32>,
+    last_part_overrides: Vec<Option<f32>>,
+    last_opacity: f32,
+    scratch: RuntimeScratch,
 }
 
 impl ModelRuntime {
@@ -171,10 +188,27 @@ impl ModelRuntime {
     ) -> Option<Self> {
         let parameter_values = bindings.parameter_default_values().to_vec();
         let parameter_overrides = vec![None; parameter_values.len()];
+        let parameter_repeat_overrides = vec![None; parameter_values.len()];
         let drawable_index = build_index(ids.art_meshes());
         let parameter_index = build_index(ids.parameters());
+        let parameter_groups = model
+            .groups()
+            .iter()
+            .filter(|group| group.target() == "Parameter")
+            .map(|group| {
+                (
+                    group.name().to_owned(),
+                    group
+                        .ids()
+                        .iter()
+                        .filter_map(|id| parameter_index.get(id).copied())
+                        .collect(),
+                )
+            })
+            .collect();
         let part_index = build_index(ids.parts());
         let part_count = parts.part_count();
+        let part_order = parts.hierarchy_order()?;
 
         let pose_fade_time = pose
             .as_ref()
@@ -186,49 +220,43 @@ impl ModelRuntime {
             .unwrap_or_default();
         let pose_opacities = initial_pose_opacities(&pose_groups, part_count);
 
-        let dependency = Moc3DependencyMap::build(
-            parameter_values.len(),
-            &art_meshes,
-            &deformers,
-            &bindings,
-            &glues,
-            &parts,
-        );
-        let effect_source_indices = offscreen.effect_source_drawable_indices(&ids);
-
         let mut runtime = Self {
-            model,
+            model: Arc::new(model),
             canvas,
-            art_meshes,
-            art_mesh_keyforms,
-            deformers,
-            bindings,
-            ids,
-            offscreen,
-            glues,
-            parts,
-            draw_order_groups,
+            art_meshes: Arc::new(art_meshes),
+            art_mesh_keyforms: Arc::new(art_mesh_keyforms),
+            deformers: Arc::new(deformers),
+            bindings: Arc::new(bindings),
+            ids: Arc::new(ids),
+            offscreen_nodes: offscreen.initial_nodes(),
+            offscreen: Arc::new(offscreen),
+            glues: Arc::new(glues),
+            parts: Arc::new(parts),
+            draw_order_groups: draw_order_groups.map(Arc::new),
             drawable_index,
             parameter_index,
+            parameter_groups,
             parameter_values,
             parameter_overrides,
+            parameter_repeat_overrides,
+            model_repeat_override: None,
+            opacity: 1.0,
+            direct_drawable_rendering: false,
             physics: None,
             part_index,
             part_opacity_overrides: vec![None; part_count],
             part_opacities: vec![1.0; part_count],
+            part_order,
             pose_groups,
             pose_fade_time,
             pose_opacities,
             meshes: Vec::new(),
             mesh_update_scratch: Moc3MeshUpdateScratch::default(),
-            dependency,
-            effect_source_indices,
-            prev_parameter_values: Vec::new(),
-            prev_drawable_part_opacities: Vec::new(),
-            drawable_part_opacity_scratch: Vec::new(),
-            dirty_param_words: Vec::new(),
-            drawable_dirty: Vec::new(),
-            glue_dirty: Vec::new(),
+            last_parameter_values: Vec::new(),
+            last_pose_opacities: Vec::new(),
+            last_part_overrides: Vec::new(),
+            last_opacity: -1.0,
+            scratch: RuntimeScratch::default(),
         };
         runtime.update_meshes()?;
         Some(runtime)
@@ -283,6 +311,47 @@ impl ModelRuntime {
         &self.parameter_values
     }
 
+    pub fn parameter_group_indices(&self, name: &str) -> &[usize] {
+        self.parameter_groups
+            .get(name)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    pub fn opacity(&self) -> f32 {
+        self.opacity
+    }
+
+    pub fn set_opacity(&mut self, opacity: f32) {
+        if opacity.is_finite() {
+            self.opacity = opacity.clamp(0.0, 1.0);
+        }
+    }
+
+    /// Draws every mesh directly instead of compositing Mocari offscreen nodes.
+    ///
+    /// Mocari's model renderer draws offscreen-owned drawables into offscreen
+    /// targets; a caller that draws `meshes()` straight to the frame (as this
+    /// repository's host does) would draw their source meshes on top of the
+    /// model. Enabling this flag hides those drawables, reproducing the
+    /// pre-0.4.2 behavior until the host wires the offscreen compositor.
+    pub fn set_direct_drawable_rendering(&mut self, enabled: bool) {
+        if self.direct_drawable_rendering == enabled {
+            return;
+        }
+        self.direct_drawable_rendering = enabled;
+        // Force the next update to recompute visibility under the new rule.
+        self.last_parameter_values.clear();
+        self.last_opacity = -1.0;
+        let _ = self.update_meshes();
+    }
+
+    pub fn part_opacity_by_index(&self, index: usize) -> Option<f32> {
+        self.part_opacity_overrides
+            .get(index)
+            .map(|value| value.unwrap_or(1.0))
+    }
+
     /// Returns metadata and the current value for a parameter id.
     pub fn parameter_info(&self, id: &str) -> Option<ParameterInfo<'_>> {
         let index = self.parameter_index(id)?;
@@ -335,7 +404,7 @@ impl ModelRuntime {
         Some(normalized_parameter_value(value, minimum, maximum))
     }
 
-    /// Sets a parameter by id, clamping the value to the model's declared range.
+    /// Sets a parameter by id, respecting its repeat setting and declared range.
     ///
     /// Returns `false` when the id is not present in the model.
     pub fn set_parameter(&mut self, id: &str, value: f32) -> bool {
@@ -345,16 +414,51 @@ impl ModelRuntime {
         }
     }
 
-    /// Sets a parameter by index, clamping the value to the model's declared range.
+    /// Sets a finite parameter value, respecting its repeat setting and range.
     ///
     /// Returns `false` when the index is out of range.
     pub fn set_parameter_by_index(&mut self, index: usize, value: f32) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        let value = self.resolve_parameter_value(index, value);
         let Some(slot) = self.parameter_values.get_mut(index) else {
             return false;
         };
-        let (minimum, maximum) = parameter_clamp_range(&self.bindings, index);
-        *slot = clamp_parameter_value(value, minimum, maximum);
+        *slot = value;
         true
+    }
+
+    /// Uses an override for all parameters, or restores model settings with `None`.
+    pub fn set_model_repeat_override(&mut self, repeat: Option<bool>) {
+        self.model_repeat_override = repeat;
+    }
+
+    /// Overrides one parameter's repeat setting; `None` restores inheritance.
+    pub fn set_parameter_repeat(&mut self, id: &str, repeat: Option<bool>) -> bool {
+        let Some(index) = self.parameter_index(id) else {
+            return false;
+        };
+        self.parameter_repeat_overrides[index] = repeat;
+        true
+    }
+
+    pub fn parameter_repeats_by_index(&self, index: usize) -> Option<bool> {
+        Some(
+            self.parameter_repeat_overrides
+                .get(index)?
+                .or(self.model_repeat_override)
+                .unwrap_or(self.bindings.parameter_repeats()[index] != 0),
+        )
+    }
+
+    pub(crate) fn resolve_parameter_value(&self, index: usize, value: f32) -> f32 {
+        let (minimum, maximum) = parameter_clamp_range(&self.bindings, index);
+        if self.parameter_repeats_by_index(index) == Some(true) {
+            repeat_parameter_value(value, minimum, maximum)
+        } else {
+            clamp_parameter_value(value, minimum, maximum)
+        }
     }
 
     /// Sets a parameter with a normalized `0.0..=1.0` value.
@@ -411,13 +515,10 @@ impl ModelRuntime {
 
     /// Stores a parameter override by index without immediately changing the value.
     pub fn set_parameter_override_by_index(&mut self, index: usize, value: f32) -> bool {
-        if index >= self.parameter_overrides.len() {
+        if index >= self.parameter_overrides.len() || !value.is_finite() {
             return false;
         }
-        let Some((minimum, maximum)) = self.parameter_range_by_index(index) else {
-            return false;
-        };
-        self.parameter_overrides[index] = Some(clamp_parameter_value(value, minimum, maximum));
+        self.parameter_overrides[index] = Some(self.resolve_parameter_value(index, value));
         true
     }
 
@@ -603,20 +704,17 @@ impl ModelRuntime {
     /// Call this once per frame for models that include a `pose3.json` file.
     pub fn apply_pose(&mut self, delta_seconds: f32) {
         for group in &self.pose_groups {
-            let selection: Vec<f32> = group
-                .members
-                .iter()
-                .map(|&part| self.part_selection_opacity(part))
-                .collect();
-            let mut faded: Vec<f32> = group
-                .members
-                .iter()
-                .map(|&part| self.pose_opacities[part])
-                .collect();
+            self.scratch.pose_selection.clear();
+            self.scratch.pose_faded.clear();
+            for &part in &group.members {
+                let opacity = self.part_selection_opacity(part);
+                self.scratch.pose_selection.push(opacity);
+                self.scratch.pose_faded.push(self.pose_opacities[part]);
+            }
 
             if update_pose_group_opacities(
-                &selection,
-                &mut faded,
+                &self.scratch.pose_selection,
+                &mut self.scratch.pose_faded,
                 delta_seconds,
                 self.pose_fade_time,
             )
@@ -625,7 +723,7 @@ impl ModelRuntime {
                 continue;
             }
 
-            for (opacity, &part) in faded.iter().zip(&group.members) {
+            for (opacity, &part) in self.scratch.pose_faded.iter().zip(&group.members) {
                 self.pose_opacities[part] = *opacity;
             }
             for (member_position, &part) in group.members.iter().enumerate() {
@@ -647,10 +745,9 @@ impl ModelRuntime {
     }
 
     fn part_drawable_opacity(&self, part_index: usize) -> f32 {
-        // Reference runtime semantics: part keyform opacity does not drive
-        // rendering; a part only hides its drawables when its keyform band is
-        // out of range (parameter outside the bound key range) or when the
-        // user/pose sets an opacity override.
+        // Reference runtime: a part whose keyform band is out of range hides
+        // its drawables. Keyform opacity never drives rendering otherwise —
+        // only user and pose overrides do.
         if self
             .parts
             .out_of_range(part_index, &self.bindings, &self.parameter_values)
@@ -674,25 +771,42 @@ impl ModelRuntime {
     }
 
     fn apply_parent_part_opacities(&mut self) {
-        for index in 0..self.part_opacities.len() {
-            let mut opacity = self.part_opacities[index];
-            let mut parent = self.parts.parent_part_index(index);
-            while let Some(parent_index) = parent.and_then(|p| usize::try_from(p).ok()) {
-                opacity *= self.part_opacities[parent_index];
-                parent = self.parts.parent_part_index(parent_index);
+        for &index in &self.part_order {
+            if let Some(parent) = self
+                .parts
+                .parent_part_index(index)
+                .and_then(|p| usize::try_from(p).ok())
+            {
+                self.part_opacities[index] *= self.part_opacities[parent];
             }
-            self.part_opacities[index] = opacity;
+            if let Some(offscreen) = self
+                .offscreen
+                .part_offscreen_index(index)
+                .and_then(|v| usize::try_from(v).ok())
+            {
+                self.offscreen_nodes[offscreen].opacity *= self.part_opacities[index];
+                self.part_opacities[index] = 1.0;
+            }
         }
     }
 
-    fn fill_drawable_part_opacities(&self, out: &mut Vec<f32>) {
-        out.clear();
-        out.extend((0..self.art_meshes.meshes().len()).map(|drawable_index| {
+    fn drawable_part_opacities(&self, output: &mut Vec<f32>) {
+        output.clear();
+        output.extend((0..self.art_meshes.meshes().len()).map(|drawable_index| {
             self.offscreen
                 .drawable_parent_part_index(drawable_index)
                 .and_then(|p| usize::try_from(p).ok())
                 .and_then(|part_index| self.part_opacities.get(part_index).copied())
                 .unwrap_or(1.0)
+                * if self
+                    .offscreen
+                    .drawable_offscreen_parent(drawable_index)
+                    .is_none()
+                {
+                    self.opacity
+                } else {
+                    1.0
+                }
         }));
     }
 
@@ -701,166 +815,53 @@ impl ModelRuntime {
     /// Call this after changing parameters, applying motion or expression
     /// players, changing part opacities, or advancing pose state. Returns `None`
     /// when the model data cannot produce a valid mesh update.
-    ///
-    /// Internally only drawables whose bound parameters or part opacities
-    /// changed since the last successful update are recomputed; the result is
-    /// identical to a full re-evaluation.
     pub fn update_meshes(&mut self) -> Option<()> {
-        let result = self.update_meshes_inner();
-        if result.is_none() {
-            // A failed update may leave meshes partially written; force a
-            // full re-evaluation on the next call.
-            self.invalidate_incremental_state();
+        if !self.meshes.is_empty()
+            && self.last_parameter_values == self.parameter_values
+            && self.last_pose_opacities == self.pose_opacities
+            && self.last_part_overrides == self.part_opacity_overrides
+            && self.last_opacity == self.opacity
+        {
+            return Some(());
         }
-        result
-    }
-
-    /// Discards incremental-update snapshots so the next
-    /// [`update_meshes`](Self::update_meshes) call re-evaluates every
-    /// drawable, glue, and render order. Intended for tests that compare
-    /// incremental updates against full updates.
-    #[doc(hidden)]
-    pub fn invalidate_incremental_state(&mut self) {
-        self.prev_parameter_values.clear();
-        self.prev_drawable_part_opacities.clear();
-    }
-
-    fn update_meshes_inner(&mut self) -> Option<()> {
+        self.offscreen.update(
+            &mut self.offscreen_nodes,
+            &mut self.scratch.offscreen,
+            &self.parts,
+            &self.bindings,
+            &self.parameter_values,
+        )?;
         self.update_part_opacities();
-        let mut part_opacities = std::mem::take(&mut self.drawable_part_opacity_scratch);
-        self.fill_drawable_part_opacities(&mut part_opacities);
-
-        let full = self.dependency.always_full()
-            || self.meshes.len() != self.art_meshes.meshes().len()
-            || self.prev_parameter_values.len() != self.parameter_values.len()
-            || self.prev_drawable_part_opacities.len() != part_opacities.len();
-
-        let result = if full {
-            self.update_meshes_full(&part_opacities)
-        } else {
-            self.update_meshes_incremental(&part_opacities)
-        };
-        if result.is_some() {
-            self.prev_parameter_values.clear();
-            self.prev_parameter_values
-                .extend_from_slice(&self.parameter_values);
-            self.prev_drawable_part_opacities.clear();
-            self.prev_drawable_part_opacities
-                .extend_from_slice(&part_opacities);
+        for node in &mut self.offscreen_nodes {
+            if node.parent().is_none() {
+                node.opacity *= self.opacity;
+            }
         }
-        self.drawable_part_opacity_scratch = part_opacities;
-        result
-    }
-
-    fn update_meshes_full(&mut self, drawable_part_opacities: &[f32]) -> Option<()> {
-        self.rebuild_or_update_meshes(drawable_part_opacities)?;
-        self.glues
-            .apply(&mut self.meshes, &self.bindings, &self.parameter_values)?;
-        self.apply_group_render_orders();
+        let mut drawable_part_opacities = std::mem::take(&mut self.scratch.drawable_part_opacities);
+        self.drawable_part_opacities(&mut drawable_part_opacities);
+        let result = self.rebuild_or_update_meshes(&drawable_part_opacities);
+        self.scratch.drawable_part_opacities = drawable_part_opacities;
+        result?;
+        self.apply_mesh_post_processing()?;
+        self.hide_uncomposited_offscreen_drawables();
+        self.last_parameter_values
+            .clone_from(&self.parameter_values);
+        self.last_pose_opacities.clone_from(&self.pose_opacities);
+        self.last_part_overrides
+            .clone_from(&self.part_opacity_overrides);
+        self.last_opacity = self.opacity;
         Some(())
     }
 
-    fn update_meshes_incremental(&mut self, drawable_part_opacities: &[f32]) -> Option<()> {
-        let words = self.dependency.words();
-        self.dirty_param_words.clear();
-        self.dirty_param_words.resize(words, 0);
-        let mut any_param_dirty = false;
-        for (index, (new, old)) in self
-            .parameter_values
-            .iter()
-            .zip(&self.prev_parameter_values)
-            .enumerate()
-        {
-            if new.to_bits() != old.to_bits() {
-                self.dirty_param_words[index / 64] |= 1u64 << (index % 64);
-                any_param_dirty = true;
+    fn hide_uncomposited_offscreen_drawables(&mut self) {
+        if !self.direct_drawable_rendering {
+            return;
+        }
+        for index in 0..self.meshes.len() {
+            if self.offscreen.drawable_offscreen_parent(index).is_some() {
+                self.meshes[index].set_opacity(0.0);
             }
         }
-
-        let drawable_count = self.meshes.len();
-        self.drawable_dirty.clear();
-        self.drawable_dirty.resize(drawable_count, false);
-        let mut any_drawable_dirty = false;
-        for (index, (current, previous)) in drawable_part_opacities
-            .iter()
-            .zip(&self.prev_drawable_part_opacities)
-            .enumerate()
-        {
-            let dirty = (any_param_dirty
-                && self
-                    .dependency
-                    .drawable_depends_on(index, &self.dirty_param_words))
-                || current.to_bits() != previous.to_bits();
-            self.drawable_dirty[index] = dirty;
-            any_drawable_dirty |= dirty;
-        }
-
-        let glue_count = self.glues.len();
-        self.glue_dirty.clear();
-        self.glue_dirty.resize(glue_count, false);
-        for glue in 0..glue_count {
-            self.glue_dirty[glue] = any_param_dirty
-                && self
-                    .dependency
-                    .glue_depends_on(glue, &self.dirty_param_words);
-        }
-        // A glue couples a pair of drawables: refreshing either endpoint must
-        // re-apply the glue, and a dirty glue must refresh both endpoints so
-        // it operates on freshly rebuilt vertices. Chained glues require
-        // iterating to a fixpoint.
-        loop {
-            let mut changed = false;
-            for glue in 0..glue_count {
-                let (mesh_a, mesh_b) = self.dependency.glue_pair(glue);
-                if !self.glue_dirty[glue]
-                    && (self.drawable_dirty[mesh_a] || self.drawable_dirty[mesh_b])
-                {
-                    self.glue_dirty[glue] = true;
-                    changed = true;
-                }
-                if self.glue_dirty[glue] {
-                    for mesh in [mesh_a, mesh_b] {
-                        if !self.drawable_dirty[mesh] {
-                            self.drawable_dirty[mesh] = true;
-                            any_drawable_dirty = true;
-                            changed = true;
-                        }
-                    }
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-
-        let group_pass = self.draw_order_groups.is_some()
-            && (any_drawable_dirty
-                || (any_param_dirty && self.dependency.parts_depend_on(&self.dirty_param_words)));
-
-        if any_drawable_dirty {
-            update_moc3_drawable_meshes_with_parameters_offscreen_and_part_opacities(
-                &mut self.meshes,
-                &mut self.mesh_update_scratch,
-                &self.art_meshes,
-                &self.art_mesh_keyforms,
-                &self.deformers,
-                &self.bindings,
-                &self.effect_source_indices,
-                &self.parameter_values,
-                drawable_part_opacities,
-                Some(&self.drawable_dirty),
-            )?;
-            self.glues.apply_filtered(
-                &mut self.meshes,
-                &self.bindings,
-                &self.parameter_values,
-                Some(&self.glue_dirty),
-            )?;
-        }
-        if group_pass {
-            self.apply_group_render_orders();
-        }
-        Some(())
     }
 
     fn rebuild_or_update_meshes(&mut self, drawable_part_opacities: &[f32]) -> Option<()> {
@@ -872,10 +873,11 @@ impl ModelRuntime {
                 &self.art_mesh_keyforms,
                 &self.deformers,
                 &self.bindings,
-                &self.effect_source_indices,
+                &self.ids,
+                &self.offscreen,
+                &self.glues,
                 &self.parameter_values,
                 drawable_part_opacities,
-                None,
             )?;
         } else {
             self.meshes = build_moc3_drawable_meshes_with_parameters_offscreen_and_part_opacities(
@@ -888,45 +890,76 @@ impl ModelRuntime {
                 &self.parameter_values,
                 drawable_part_opacities,
             )?;
+            self.mesh_update_scratch
+                .remember_parameters(&self.parameter_values, drawable_part_opacities);
         }
         Some(())
     }
 
-    fn apply_group_render_orders(&mut self) {
+    fn apply_mesh_post_processing(&mut self) -> Option<()> {
+        match self
+            .mesh_update_scratch
+            .changed_drawables(self.meshes.len())
+        {
+            Some(changed) => self.glues.apply_changed(
+                &mut self.meshes,
+                &self.bindings,
+                &self.parameter_values,
+                Some(changed),
+            )?,
+            None => self
+                .glues
+                .apply(&mut self.meshes, &self.bindings, &self.parameter_values)?,
+        }
+        self.apply_group_render_orders()?;
+        Some(())
+    }
+
+    fn apply_group_render_orders(&mut self) -> Option<()> {
         let Some(groups) = self.draw_order_groups.as_ref() else {
-            return;
+            return Some(());
         };
-        let drawable_draw_orders: Vec<i32> = self
-            .meshes
-            .iter()
-            .map(|mesh| draw_order_from_raw(mesh.draw_order()))
-            .collect();
-
-        let part_count = self.parts.part_count();
-        let mut part_draw_orders = vec![0i32; part_count];
-        let mut part_enable = vec![false; part_count];
-        for index in 0..part_count {
-            if let Some(raw) =
+        let scratch = &mut self.scratch;
+        let mut changed = scratch.render_orders.is_empty();
+        scratch.draw_orders.resize(self.meshes.len(), 0);
+        for (previous, mesh) in scratch.draw_orders.iter_mut().zip(&self.meshes) {
+            let order = draw_order_from_raw(mesh.draw_order());
+            changed |= *previous != order;
+            *previous = order;
+        }
+        scratch.part_draw_orders.resize(self.parts.part_count(), 0);
+        scratch.part_enabled.resize(self.parts.part_count(), false);
+        for index in 0..self.parts.part_count() {
+            let raw =
                 self.parts
-                    .interpolate_draw_order(index, &self.bindings, &self.parameter_values)
-            {
-                part_draw_orders[index] = draw_order_from_raw(raw);
-                part_enable[index] = true;
-            }
+                    .interpolate_draw_order(index, &self.bindings, &self.parameter_values);
+            let order = raw.map_or(0, draw_order_from_raw);
+            changed |= scratch.part_draw_orders[index] != order
+                || scratch.part_enabled[index] != raw.is_some();
+            scratch.part_draw_orders[index] = order;
+            scratch.part_enabled[index] = raw.is_some();
         }
-
-        let Some(render_orders) = groups.render_orders(
-            &drawable_draw_orders,
-            &part_draw_orders,
-            &part_enable,
-            self.offscreen.part_offscreen_indices(),
-            self.offscreen.offscreen_count(),
-        ) else {
-            return;
-        };
-        for (mesh, render_order) in self.meshes.iter_mut().zip(&render_orders) {
-            mesh.set_render_order(*render_order);
+        if changed {
+            scratch.render_orders.clear();
+            scratch.render_orders = groups.render_orders(
+                &scratch.draw_orders,
+                &scratch.part_draw_orders,
+                &scratch.part_enabled,
+                self.offscreen.part_offscreen_indices(),
+                self.offscreen.offscreen_count(),
+            )?;
         }
+        for (mesh, &order) in self.meshes.iter_mut().zip(&scratch.render_orders) {
+            mesh.set_render_order(order);
+        }
+        for (node, &order) in self
+            .offscreen_nodes
+            .iter_mut()
+            .zip(&scratch.render_orders[self.meshes.len()..])
+        {
+            node.render_order = order;
+        }
+        Some(())
     }
 
     /// Returns the current drawable meshes in model order.
@@ -935,6 +968,13 @@ impl ModelRuntime {
     /// backend before issuing draw calls.
     pub fn meshes(&self) -> &[Moc3DrawableMesh] {
         &self.meshes
+    }
+
+    pub fn offscreens(&self) -> &[Moc3Offscreen] {
+        &self.offscreen_nodes
+    }
+    pub fn drawable_offscreen_parent(&self, index: usize) -> Option<usize> {
+        self.offscreen.drawable_offscreen_parent(index)
     }
 
     fn parameter_range_by_index(&self, index: usize) -> Option<(f32, f32)> {
@@ -1047,6 +1087,55 @@ mod tests {
 
     #[test]
     #[ignore = "requires L2D_TEST_MODEL"]
+    fn direct_rendering_hides_offscreen_source_drawables() {
+        // A model without offscreen groups exercises the no-op path only; the
+        // assertion below skips when the supplied model has none.
+        let Some(model_path) = crate::test_support::test_model_path() else {
+            panic!("set L2D_TEST_MODEL to a valid .model3.json");
+        };
+        let mut model = load_model_runtime(&model_path).unwrap();
+        let runtime = model.runtime_mut();
+        runtime.set_direct_drawable_rendering(true);
+
+        let mut checked = 0;
+        for (index, mesh) in runtime.meshes().iter().enumerate() {
+            if runtime.drawable_offscreen_parent(index).is_some() {
+                assert_eq!(mesh.opacity(), 0.0, "offscreen drawable {index} is visible");
+                checked += 1;
+            }
+        }
+        println!("checked {checked} offscreen-sourced drawables");
+    }
+
+    #[test]
+    #[ignore = "requires L2D_TEST_MODEL"]
+    fn part_opacity_is_independent_of_storage_order() {
+        // Any loaded model works as scaffolding — all relevant fields are
+        // replaced with synthetic data below.
+        let Some(model_path) = crate::test_support::test_model_path() else {
+            panic!("set L2D_TEST_MODEL to a valid .model3.json");
+        };
+        let mut model = load_model_runtime(&model_path).unwrap();
+        let runtime = model.runtime_mut();
+        for (parents, expected) in [
+            (vec![-1, 0, 1], vec![0.5, 0.25, 0.125]),
+            (vec![1, 2, -1], vec![0.125, 0.25, 0.5]),
+        ] {
+            runtime.parts =
+                Moc3Parts::from_parts(parents, vec![], vec![], vec![], vec![], vec![]).into();
+            runtime.part_order = runtime.parts.hierarchy_order().unwrap();
+            runtime.part_opacities = vec![0.5; 3];
+            runtime.apply_parent_part_opacities();
+            assert_eq!(runtime.part_opacities, expected);
+        }
+        for parents in [vec![1, 0], vec![2, -1]] {
+            let parts = Moc3Parts::from_parts(parents, vec![], vec![], vec![], vec![], vec![]);
+            assert!(parts.hierarchy_order().is_none());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires L2D_TEST_MODEL"]
     fn part_keyform_opacity_does_not_drive_drawable_visibility() {
         // Any loaded model works as scaffolding — all relevant fields are
         // replaced with synthetic data below.
@@ -1061,13 +1150,17 @@ mod tests {
             vec![0, 1, 2],
             Vec::new(),
         )
-        .unwrap();
-        runtime.offscreen = Moc3OffscreenInfo::from_parts(vec![-1], vec![0], vec![-1], Vec::new());
+        .unwrap()
+        .into();
+        runtime.offscreen =
+            Moc3OffscreenInfo::from_parts(vec![-1], vec![0], vec![-1], Vec::new()).into();
         runtime.parts =
-            Moc3Parts::from_parts(vec![-1], vec![-1], vec![0], vec![1], vec![0.0], vec![0.0]);
+            Moc3Parts::from_parts(vec![-1], vec![-1], vec![0], vec![1], vec![0.0], vec![0.0])
+                .into();
         runtime.part_opacity_overrides = vec![None];
         runtime.part_opacities = vec![1.0];
         runtime.pose_opacities = vec![1.0];
+        runtime.part_order = vec![0];
 
         runtime.update_part_opacities();
 
@@ -1075,7 +1168,7 @@ mod tests {
         // to rendering. Parts only hide drawables via user/pose overrides or
         // when their keyform band is out of range.
         let mut opacities = Vec::new();
-        runtime.fill_drawable_part_opacities(&mut opacities);
+        runtime.drawable_part_opacities(&mut opacities);
         assert_eq!(opacities, vec![1.0]);
     }
 }

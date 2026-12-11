@@ -194,12 +194,17 @@ impl Live2dRenderer {
         // that. Validate existence + dimensions before decoding.
         crate::render::preflight::validate_model3_textures(path)?;
 
-        let loaded = load_model_runtime(path).map_err(|e| {
+        let mut loaded = load_model_runtime(path).map_err(|e| {
             log::error!("[live2d] load_model_runtime failed: {e}");
             HostError::Load(LoadErrorKind::InvalidManifest(format!(
                 "load_model_runtime: {e}"
             )))
         })?;
+        // The host draws every drawable directly and does not composite Mocari
+        // offscreen nodes yet. Hide offscreen-owned source drawables so models
+        // with offscreen effects do not draw them on top of the model (the
+        // pre-0.4.2 behavior). See `third_party/mocari/UPSTREAM.md`.
+        loaded.runtime_mut().set_direct_drawable_rendering(true);
         log::info!("[live2d] model loaded, creating textures...");
         let rt = loaded.runtime().clone();
         let model_dir = loaded.model_dir().map(|p| p.to_path_buf());

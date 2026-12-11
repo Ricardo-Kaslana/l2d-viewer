@@ -1,33 +1,35 @@
 [mocari] Asset-gated test fixtures
 
 Problem: several unit tests read a Hiyori sample that the crate does not ship,
-so `cargo test --lib` cannot pass from the vendored tree; other tests hard-code
-that model path.
+so `cargo test --lib` cannot pass from the vendored tree.
 Change: add a test_support module resolving L2D_TEST_MODEL, mark the
-Hiyori-specific tests #[ignore], and rephrase model-dependent assertions as
-range invariants.
+Hiyori-specific tests #[ignore], and add model-agnostic variants that assert
+range invariants on a caller-supplied model.
+Why here: the repository distributes no model assets (docs/VENDORING.md
+section 6, AGENTS.md); this is test hygiene, not runtime behavior.
 Tests: cargo test --manifest-path third_party/mocari/Cargo.toml --lib
-Upstream: local-only (test hygiene; assets are excluded from the crate)
+       (8 passed, 6 ignored without a model)
+Upstream: local-only (assets are excluded from the published crate)
 
 diff --git a/src/lib.rs b/src/lib.rs
-index 3d7ff39721fad6dcebed29e3e5386819c9f7fa52..917c8a4f1f0829ccd73ce9cac642d8f4bfea612d 100644
+index 5ba6f0a..bfbc526 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -55,6 +55,9 @@ pub mod render;
+@@ -56,6 +56,9 @@ pub mod render;
  /// Mutable model state used for parameter edits, pose updates, and mesh output.
  pub mod runtime;
  
 +#[cfg(test)]
 +mod test_support;
 +
+ pub use crate::animation::{Breath, BreathParameter, EyeBlink, LipSync, LookAt, ModelAnimator};
  pub use crate::core::{DrawableId, Id, ParameterId, PartId};
  pub use crate::error::{Error, Result};
- pub use crate::expression::{ExpressionManager, ExpressionPlayer};
 diff --git a/src/moc3/keyform_bindings.rs b/src/moc3/keyform_bindings.rs
-index 5132f7dbd48ff56753301a7c437dbd0b68b8533b..82a32999adf332a491d8ed8da8c788754c29cfba 100644
+index d72bb27..059513a 100644
 --- a/src/moc3/keyform_bindings.rs
 +++ b/src/moc3/keyform_bindings.rs
-@@ -286,8 +286,16 @@ mod tests {
+@@ -331,8 +331,16 @@ mod tests {
      }
  
      #[test]
@@ -45,7 +47,7 @@ index 5132f7dbd48ff56753301a7c437dbd0b68b8533b..82a32999adf332a491d8ed8da8c78875
          let bindings = Moc3KeyformBindings::parse(&bytes).unwrap();
  
          // 70 parameters, 72 bindings: parameters 30 and 31 each own two bindings,
-@@ -301,4 +309,24 @@ mod tests {
+@@ -346,4 +354,24 @@ mod tests {
          assert_eq!(bindings.binding_parameter_indices[70], 68);
          assert_eq!(bindings.binding_parameter_indices[71], 69);
      }
@@ -71,10 +73,10 @@ index 5132f7dbd48ff56753301a7c437dbd0b68b8533b..82a32999adf332a491d8ed8da8c78875
 +    }
  }
 diff --git a/src/moc3/parts.rs b/src/moc3/parts.rs
-index 638435b4302e4385d9af2a0bf316a49a8e273acc..fc7d706231f1664a8a69bfe2d7f2c1ddfe813dd1 100644
+index 253b5cc..4e0ba18 100644
 --- a/src/moc3/parts.rs
 +++ b/src/moc3/parts.rs
-@@ -160,8 +160,16 @@ mod tests {
+@@ -182,8 +182,16 @@ mod tests {
      use super::*;
  
      #[test]
@@ -92,7 +94,7 @@ index 638435b4302e4385d9af2a0bf316a49a8e273acc..fc7d706231f1664a8a69bfe2d7f2c1dd
          let parts = Moc3Parts::parse(&bytes).unwrap();
          let bindings = Moc3KeyformBindings::parse(&bytes).unwrap();
          let parameters = bindings.parameter_default_values();
-@@ -174,4 +182,29 @@ mod tests {
+@@ -196,4 +204,29 @@ mod tests {
              assert!((opacity - 1.0).abs() < 1e-6);
          }
      }
@@ -123,11 +125,27 @@ index 638435b4302e4385d9af2a0bf316a49a8e273acc..fc7d706231f1664a8a69bfe2d7f2c1dd
 +    }
  }
 diff --git a/src/runtime.rs b/src/runtime.rs
-index 465061f3745c0828b2a5586ad2bd6edadc0cad3a..af7771f5e2f9ed8d57ca928b9fa1b0a5229c3449 100644
+index 39e42ea..23f57e5 100644
 --- a/src/runtime.rs
 +++ b/src/runtime.rs
-@@ -860,8 +860,14 @@ mod tests {
+@@ -1044,8 +1044,14 @@ mod tests {
      };
+ 
+     #[test]
++    #[ignore = "requires L2D_TEST_MODEL"]
+     fn part_opacity_is_independent_of_storage_order() {
+-        let mut model = load_model_runtime("assets/models/Hiyori/Hiyori.model3.json").unwrap();
++        // Any loaded model works as scaffolding — all relevant fields are
++        // replaced with synthetic data below.
++        let Some(model_path) = crate::test_support::test_model_path() else {
++            panic!("set L2D_TEST_MODEL to a valid .model3.json");
++        };
++        let mut model = load_model_runtime(&model_path).unwrap();
+         let runtime = model.runtime_mut();
+         for (parents, expected) in [
+             (vec![-1, 0, 1], vec![0.5, 0.25, 0.125]),
+@@ -1065,8 +1071,14 @@ mod tests {
+     }
  
      #[test]
 +    #[ignore = "requires L2D_TEST_MODEL"]
@@ -142,19 +160,19 @@ index 465061f3745c0828b2a5586ad2bd6edadc0cad3a..af7771f5e2f9ed8d57ca928b9fa1b0a5
          let runtime = model.runtime_mut();
          runtime.art_meshes = Moc3ArtMeshes::from_parts(
              vec![Moc3ArtMeshInfo::new(0, 0, 3, 0, 0, 3, 0, 0)],
-@@ -879,6 +885,9 @@ mod tests {
+@@ -1088,6 +1100,9 @@ mod tests {
  
          runtime.update_part_opacities();
  
 +        // Reference runtime semantics: a part's keyform opacity is not applied
 +        // to rendering. Parts only hide drawables via user/pose overrides or
 +        // when their keyform band is out of range.
-         assert_eq!(runtime.drawable_part_opacities(), vec![1.0]);
-     }
- }
+         let mut opacities = Vec::new();
+         runtime.drawable_part_opacities(&mut opacities);
+         assert_eq!(opacities, vec![1.0]);
 diff --git a/src/test_support.rs b/src/test_support.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fc641d86548fa977816418f09d16d94f8e44780a
+index 0000000..fc641d8
 --- /dev/null
 +++ b/src/test_support.rs
 @@ -0,0 +1,21 @@

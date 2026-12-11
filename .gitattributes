@@ -17,6 +17,9 @@
 *.moc3 binary
 
 third_party/mocari/** linguist-vendored
+# Unified diffs encode blank context lines as a single space, including at EOF;
+# do not report that as trailing whitespace in `git diff --check`.
+third_party/mocari/patches/*.patch whitespace=-blank-at-eol,-blank-at-eof
 app/lib/src/rust/** linguist-generated=true
 crates/mocari_host/src/frb_generated.rs linguist-generated=true
 *.crate binary

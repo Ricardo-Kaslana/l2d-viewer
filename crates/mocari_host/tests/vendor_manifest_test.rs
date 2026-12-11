@@ -75,6 +75,11 @@ impl Manifest {
                 }
             }
         }
+        // `render` adds the blank separator itself; keeping the file's trailing
+        // blanks would grow the header by one line per regeneration.
+        while manifest.header.last().is_some_and(String::is_empty) {
+            manifest.header.pop();
+        }
         manifest
     }
 
@@ -170,6 +175,27 @@ fn vendor_provenance_header_is_complete() {
             "{MANIFEST_PATH} is missing provenance key `{key}` in its header comment"
         );
     }
+}
+
+#[test]
+fn regenerating_the_manifest_keeps_the_header_stable() {
+    let entries = BTreeMap::from([("src/lib.rs".to_string(), "00".repeat(32))]);
+    // Files written by older versions carried one trailing blank per
+    // regeneration; parsing must drop them instead of growing the header.
+    let legacy = render(
+        &[
+            "# head".to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+        ],
+        &entries,
+    );
+
+    let normalized = render(&Manifest::parse(&legacy).header, &entries);
+
+    assert_eq!(normalized, render(&["# head".to_string()], &entries));
+    assert_eq!(normalized.matches("\n\n").count(), 1);
 }
 
 #[test]

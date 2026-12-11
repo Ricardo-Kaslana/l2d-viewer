@@ -7,13 +7,20 @@ policy (attribution, ledger, workflows, gates), while this file keeps the
 concrete patch notes.
 
 - Upstream repository: <https://github.com/Eatgrapes/Mocari>
-- Baseline: crates.io `mocari` 0.4.0, git
-  `0a5f39647c9ea8c299d6c284d5f26e824bf76716`, crate SHA-256
-  `bbcaf6c7d9f1c750fd4f4d591912dc512f993ea7dc555afa4080d3767ee14173`
+- Baseline: crates.io `mocari` 0.4.2, git
+  `7146a333ed4926feff8a2da62da5eed7fc84c51e`, crate SHA-256
+  `bbd5383908832a6d680f1c25d21055727cbd598d0b7b685ca767570b02535371`
 - License: MIT, Copyright (c) 2026 Eatgrapes (`LICENSE` in this directory)
 - Why vendored: the application needs behavior that is not present in the
-  released 0.4.0 crate. The root `Cargo.toml` redirects the dependency with
+  released 0.4.2 crate. The root `Cargo.toml` redirects the dependency with
   `[patch.crates-io]`.
+
+0.4.2 absorbed most of what this tree used to carry locally (keyform slot
+allocation, incremental mesh updates, the out-of-range disable mechanism,
+deformer evaluation order, and renderer upload gating), and changed one
+behavior the host depends on: offscreen-owned drawables are no longer hidden.
+What remains is small and listed below; the upgrade record at the end says
+what was dropped or added on purpose.
 
 ## Provenance ledger
 
@@ -38,42 +45,47 @@ bash scripts/vendor-mocari.sh            # rebuild the tree in place
 ```
 
 `scripts/vendor-mocari.ps1` is the PowerShell equivalent. The pristine crate is
-committed at `upstream/mocari-0.4.0.crate`, so replay is hermetic; pass
+committed at `upstream/mocari-0.4.2.crate`, so replay is hermetic; pass
 `--crate <path>` to use another archive. Patches apply to the LF-normalized
 crate because upstream ships a few CRLF files.
 
 | Patch | Scope | Tests | Upstream |
 | --- | --- | --- | --- |
-| `0001-asset-gated-test-fixtures` | `test_support.rs`, test modules | vendor lib tests | local-only (test hygiene) |
-| `0002-build-metadata` | `Cargo.toml`, `Cargo.lock` | `cargo check --lib` | local-only (packaging) |
-| `0003-negative-mask-placeholders` | `moc3/drawable.rs` | `tests/moc3_art_meshes.rs` | local-only |
-| `0004-renderer-buffer-uploads` | `render/**` | vendor lib tests; host renderer | local-only (performance) |
-| `0005-mesh-slot-evaluation` | `core/**`, `moc3/{keyform_bindings,deformers,parts,glues,mesh_build}.rs`, `runtime.rs` | model-free unit tests for the band boundary asymmetry, snap epsilon, and part-hide cascade; plus per-drawable differential | local-only; the out-of-range half is the first upstream-PR candidate |
-| `0006-incremental-mesh-update` | `moc3/dependency.rs`, `runtime.rs`, `glues`, `mesh_build`, `moc3/mod.rs` | `tests/incremental_update.rs` (`L2D_TEST_MODEL`) | local-only |
+| `0001-asset-gated-test-fixtures` | `test_support.rs`, four test modules | vendor lib tests (8 passed, 6 ignored) | local-only (test hygiene) |
+| `0002-build-metadata` | `Cargo.toml` (`[workspace]` + hand manifest) | `cargo check --lib` | local-only (packaging) |
+| `0003-negative-mask-placeholders` | `moc3/drawable.rs`, `tests/moc3_art_meshes.rs` | `drops_negative_mask_indices_from_drawable_mesh`, `drops_all_negative_masks_leaving_drawable_unmasked` | local-only |
+| `0004-texture-mip-chain` | `render/wgpu/{texture,pipeline}.rs` | `texture::tests` (four unit tests, `--features wgpu`) | local-only (quality) |
+| `0005-out-of-range-tolerance` | `core/keyforms.rs`, `moc3/{keyform_bindings,parts}.rs`, `runtime.rs` | four `keyform_bindings::tests`, `parts::out_of_range_part_hides_its_drawables` | local-only; upstream-PR candidate |
+| `0006-direct-drawable-rendering` | `runtime.rs` | `runtime::tests::direct_rendering_hides_offscreen_source_drawables` (`L2D_TEST_MODEL`) | local-only; upstream API candidate |
 
-The fixture patch is first on purpose: upstream's own unit tests reference a
-sample model the crate does not ship, so it has to land before every later
-patch can keep `cargo test --lib` green.
-
-Patch 0005 bundles the slot rewrite with the Cubism out-of-range semantics:
-both rewrite the same evaluation functions, and a split would require a
-non-building intermediate. The rationale is repeated in the patch header.
+Every patch is independently applicable and keeps `cargo check --lib` green;
+no bundling exception is in force. The fixture patch is first so later stages
+can keep `cargo test --lib` green without shipping model assets.
 
 ## Local modifications
 
-### Cubism out-of-range disable semantics
+### Cubism out-of-range: tolerance from parameter metadata
 
-The released runtime clamps a binding parameter to the nearest keyform when it
-falls outside the keyform's key range. Cubism instead hides the affected art
-mesh, part, or deformer (and cascades through the parent chain) when a bound
-parameter is outside the key range plus/minus the decimal-place tolerance.
-The local changes are concentrated in:
+Upstream 0.4.2 implements the disable semantics itself: a keyform whose bound
+parameter leaves the key range marks the art mesh or deformer inactive, and the
+parent chain cascades. The remaining differences are:
 
-- `src/moc3/keyform_bindings.rs` (`snap_eps`, `band_out_of_range`)
-- `src/moc3/mesh_build.rs`
-- `src/moc3/parts.rs`
-- `src/moc3/deformers.rs`
-- `src/runtime.rs` (`part_drawable_opacity` must not use part keyform opacity)
+- **Tolerance.** Upstream hard-codes `0.001`; the reference runtime derives it
+  from the MOC3 parameter metadata as `10^-decimal_places`
+  (`src/model.c:695`). `0005` reads section 55 (falling back to 3 when the
+  section is absent) and passes the per-parameter epsilon into
+  `compute_active_keyform_axis_interval` through `keyform_axis_in_range`.
+- **Part level.** Upstream relies on the empty-slot list for art meshes and
+  deformers, and deliberately does not apply part keyform opacity to rendering.
+  A part whose own band is out of range therefore has no consumer upstream;
+  `Moc3Parts::out_of_range` plus `ModelRuntime::part_drawable_opacity` supply
+  the missing cascade, and `interpolate_opacity` returns 0 so pose selection
+  agrees.
+- **Boundary asymmetry.** Multi-key bands use a strict lower bound and an
+  inclusive upper bound; single-key bands exclude both endpoints. Both the
+  interval helper and `band_out_of_range` call the same predicate, so the
+  comparison cannot drift between the mesh path and the part path. Do not
+  "symmetrize" it; re-run the per-drawable differential instead.
 
 Do not replace this with upstream behavior without re-running the per-drawable
 ground-truth comparison described in
@@ -87,23 +99,45 @@ them to drawable indices. Regression coverage lives in
 `tests/moc3_art_meshes.rs`. See
 `docs/postmortem/2026-08-01-invalid-mask-drawable-index.md`.
 
-### Rendering and update performance
+### Texture mip chain
 
-Behavior-preserving changes reduce per-frame allocations and uploads:
+`src/render/wgpu/texture.rs` builds a full mip chain at upload time with
+straight-alpha weighted box filtering, and `pipeline.rs` samples trilinearly.
+A plain average would bleed the color of fully transparent texels into edge
+mips and produce dark fringes. Load-time only; no per-frame cost.
 
-- `keyform_slots` returns a small inline buffer; `compose()` evaluates one
-  slot set per deformer; warp grids accumulate from raw slices; deformer depth
-  order is cached at parse time.
-- `src/render/wgpu/buffers.rs` uses one shared vertex buffer and one
-  `write_buffer` per dirty byte span; drawable metadata is updated in place.
-- Model textures build a full mip chain with straight-alpha-weighted box
-  filtering; samplers use trilinear minification.
-- `src/runtime.rs`, `src/moc3/dependency.rs`, `src/moc3/mesh_build.rs`, and
-  `src/moc3/glues.rs` implement dirty-flag incremental mesh updates with a
-  full-update fallback. `tests/incremental_update.rs` is the ground-truth
-  equivalence test.
+### Direct drawable rendering (offscreen sources stay hidden)
 
-### Local test assets
+0.4.2 stopped zeroing the drawables owned by an offscreen group: its new
+`WgpuModelRenderer` draws them into offscreen targets and composites the
+result. `crates/mocari_host` still draws `runtime.meshes()` straight to the
+frame, so those source meshes would appear on top of the model and models
+with offscreen effects would show duplicated art.
+
+`ModelRuntime::set_direct_drawable_rendering(true)` restores the previous
+behavior: `update_meshes` zeroes the opacity of every drawable with an
+offscreen parent, and toggling the flag invalidates the update caches. The
+default is upstream behavior, so Mocari's own renderer is unaffected. The host
+enables it right after loading a model; remove that call when the host wires
+the offscreen compositor.
+
+### Behavior adopted from upstream 0.4.2 (do not re-patch)
+
+- **Incremental mesh updates.** `Moc3MeshUpdateScratch` tracks parameter
+  dependencies, part opacities, glue components, and a dirty flag per drawable;
+  `tests/runtime.rs::incremental_glue_updates_match_fresh_instances_without_refreshing_every_mesh`
+  is the equivalence test (asset-gated).
+- **Deformer evaluation order** is computed at parse time
+  (`parse::hierarchy_order`), replacing the local depth sort.
+- **Renderer uploads** are gated by `Moc3DrawableMesh::vertex_revision` and
+  `DrawableInfo::update`, replacing the local shared-vertex-buffer and
+  byte-span diff design.
+- **Keyform slots** are plain `Vec`s again. The local inline `SmallBuf` buffer
+  was dropped with 0005: dirty tracking means slot evaluation no longer runs
+  for every drawable every frame. Re-evaluate only if profiling shows a
+  regression.
+
+## Local test assets
 
 The repository does not distribute model assets. Tests that need a real model
 read `L2D_TEST_MODEL` (a path to a `.model3.json`) and are ignored when the
@@ -112,6 +146,31 @@ variable is absent. The historical tests that expected a tracked sample under
 that still reference local sample-model names require the upstream sample
 assets to be placed in the gitignored `third_party/mocari/assets/` directory.
 
+## Upgrade record: 0.4.0 → 0.4.2 (2026-12-11)
+
+- **Rehearsal.** A throwaway three-way merge (0.4.0 as base, the old patched
+  tree as ours, 0.4.2 as theirs) reported 9 conflicting files and 44 hunks.
+  The number overstated the work: 0.4.2 already implements four of the six
+  old patches, so a mechanical merge would have produced duplicate mechanisms
+  rather than a port.
+- **Method.** Curated re-application per patch on a scratch git history: the
+  pristine 0.4.2 commit, then one commit per surviving patch, exported with
+  `git diff` and replayed by `scripts/vendor-mocari.sh`. Conflicts never
+  reached a non-building state; each stage keeps `cargo check --lib` green.
+- **Result.** Six patches, but a different six: two retired
+  (`0004-renderer-buffer-uploads`, `0006-incremental-mesh-update`), one shrank
+  to the tolerance and part-cascade delta (`0005`), the mip chain survived as
+  the new `0004`, and `0006-direct-drawable-rendering` was added for the
+  offscreen-source visibility change. Local delta fell from 1688 inserted
+  lines to 594 inserted / 146 deleted across 12 files.
+- **Gates.** `bash scripts/vendor-mocari.sh --verify`,
+  `cargo test --manifest-path third_party/mocari/Cargo.toml --lib` (8 passed,
+  6 ignored), the manifest guard, `cargo test --workspace`, `cargo fmt --all`,
+  and `cargo clippy --workspace --all-targets -- -D warnings` are green.
+- **Not run here.** No licensed model was available, so the asset-gated
+  vendor tests and the manual GPU/Android checks were not executed. See
+  `docs/VENDORING.md` V8; record them before a release tag.
+
 ## Upstream releases reviewed
 
 Rehearsal numbers come from a throwaway three-way merge (old crate as base,
@@ -119,8 +178,12 @@ this tree as ours, new crate as theirs) with line endings normalized.
 
 | Release | Published | Git SHA | Rehearsal result | Decision |
 | --- | --- | --- | --- | --- |
-| 0.4.1 | 2026-11-13 | `29a4792f…` | not rehearsed separately | folded into the 0.4.2 rehearsal |
-| 0.4.2 | 2026-12-05 | `7146a333…` | 9 files, 44 conflict hunks | deferred; see `docs/STATUS.md` |
+| 0.4.1 | 2026-11-13 | `29a4792f…` | folded into the 0.4.2 rehearsal | superseded by 0.4.2 |
+| 0.4.2 | 2026-12-05 | `7146a333…` | 9 files, 44 conflict hunks; four local patches absorbed | adopted 2026-12-11 |
+
+0.4.2 also ships capabilities the host does not consume yet: blend shapes,
+offscreen compositing nodes, a motion manager, and parameter repeat flags.
+They are available in the crate but not wired into the Viewer.
 
 ## Upgrading
 
@@ -129,16 +192,20 @@ Follow `docs/VENDORING.md` §11 (workflow B). The repository-specific steps are:
 1. Rehearse first: download the target crate, diff it against the baseline, and
    run the three-way merge described above. Record conflicting files and hunk
    counts before opening a product branch.
-2. Port changes into the series, never into the tree: edit the relevant
+2. Classify each surviving patch against the diff. If upstream absorbed a
+   patch, delete it and record the absorbing commit or test here; do not keep a
+   parallel implementation.
+3. Port the rest into the series, never into the tree: edit the relevant
    `patches/NNNN-*.patch` (apply, edit, re-export with `git diff`, then refresh
    the patch header), run `scripts/vendor-mocari.sh`, and let the script
    rebuild `third_party/mocari`.
-3. Re-apply or re-verify every modification above; do not silently take
+4. Re-apply or re-verify every modification above; do not silently take
    upstream clamping or mask handling.
-4. Run `cargo test --manifest-path third_party/mocari/Cargo.toml --lib`.
-5. With a real model supplied through `L2D_TEST_MODEL`, run
-   `cargo test --manifest-path third_party/mocari/Cargo.toml --test incremental_update -- --ignored`.
-6. Re-run the per-drawable differential check against a Cubism-compatible
+5. Run `cargo test --manifest-path third_party/mocari/Cargo.toml --lib`.
+6. With a real model supplied through `L2D_TEST_MODEL`, run the asset-gated
+   tests, including
+   `runtime::incremental_glue_updates_match_fresh_instances_without_refreshing_every_mesh`.
+7. Re-run the per-drawable differential check against a Cubism-compatible
    reference viewer for any multi-variant model.
-7. Regenerate `VENDOR.lock` (baseline version, git SHA, crate checksum, hashes)
+8. Regenerate `VENDOR.lock` (baseline version, git SHA, crate checksum, hashes)
    and update this file with the new upstream version and any new deviations.

@@ -11,16 +11,18 @@ texts shipped with those components.
 
 - Path: `third_party/mocari/`
 - Upstream: <https://github.com/Eatgrapes/Mocari>
-- Baseline: `mocari` 0.4.0 (crates.io)
+- Baseline: `mocari` 0.4.2 (crates.io)
 - License: MIT, Copyright (c) 2026 Eatgrapes
 - License text: `third_party/mocari/LICENSE` (release archives include it as
   `LICENSE-Mocari`)
 - Local modifications are documented in `third_party/mocari/UPSTREAM.md`.
 
-The vendored copy is patched to match Cubism's out-of-range disable semantics,
-to tolerate negative drawable-mask placeholders, and to reduce per-frame
-allocation and upload overhead. These modifications are distributed under the
-same MIT license.
+The vendored copy is patched to derive Cubism's out-of-range tolerance from the
+model's parameter metadata (including the part-level hide cascade upstream
+omits), to tolerate negative drawable-mask placeholders, to build a texture mip
+chain for scaled-down models, and to keep offscreen-owned drawables hidden when
+the Viewer draws every mesh directly. These modifications are distributed under
+the same MIT license.
 
 ## Rust dependencies
 
