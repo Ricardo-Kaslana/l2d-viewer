@@ -64,6 +64,13 @@ The project intends to use semantic versioning for tagged releases.
   now kept alive; previously it was disposed, so the panel came back showing
   "0 pinned" while the runtime still applied the overrides, with no way to
   release them individually.
+- Tapping past a group's last motion now starts the next group at its first
+  file. The tap cursor kept the next group's old position, so the following tap
+  jumped into the middle of that group and skipped motions.
+- A failed model-renderer resize is retried on the next frame instead of being
+  recorded as if it had succeeded, which left the renderer drawing into targets
+  it had never sized for. The warning is throttled to the first and every 300th
+  attempt.
 - `sweep_models` now reports why no models could be resolved and exits `2`
   instead of dying silently with status 101 when the test-model config is
   missing, unreadable, or points at a folder without models.

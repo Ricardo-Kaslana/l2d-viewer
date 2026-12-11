@@ -1083,9 +1083,13 @@ mod tests {
             .into_iter()
             .find(|p| p.index == index)
             .unwrap();
+        let after_value = after_frame
+            .override_value
+            .expect("the per-frame reset must not drop a manual override");
         assert!(
-            after_frame.override_value.is_some(),
-            "the per-frame reset must not drop a manual override"
+            (after_value - pinned_value).abs() < 1e-6,
+            "the per-frame reset must keep the pinned value, not just the pin: \
+             {after_value} vs {pinned_value}"
         );
 
         // Per-parameter repeat override flips the effective flag, and the

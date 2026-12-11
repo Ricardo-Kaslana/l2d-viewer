@@ -78,6 +78,10 @@ pub struct Live2dRenderer {
     /// in `update_frame` — an abnormal state would otherwise spam the
     /// log at 60Hz.
     update_mesh_warn_count: u32,
+    /// Throttle counter for failed model-renderer resizes. A failed resize is
+    /// retried on the next frame, so without the counter a persistent failure
+    /// would log at 60Hz.
+    model_resize_warn_count: u32,
 }
 
 pub struct Stage {
@@ -86,7 +90,7 @@ pub struct Stage {
     /// Mocari's model renderer: owns mesh buffers, clipping masks, and the
     /// offscreen compositor, and draws the whole model into a target view.
     pub model: WgpuModelRenderer,
-    /// Target size the model renderer was last sized for. `render_passes`
+    /// Target size the model renderer was last sized for. `sync_model_size`
     /// re-sizes it when the shared texture or surface size changes.
     pub model_size: (u32, u32),
     /// `fit * gesture`, composed analytically on the CPU and uploaded by the
@@ -171,6 +175,7 @@ impl Live2dRenderer {
                 a: 1.0,
             },
             update_mesh_warn_count: 0,
+            model_resize_warn_count: 0,
         })
     }
 
@@ -463,22 +468,8 @@ impl Live2dRenderer {
         if stage.motion_groups.is_empty() {
             return;
         }
-        let index = stage.motion_group_index;
-        let wrapped = {
-            let group = &mut stage.motion_groups[index];
-            group.file_index += 1;
-            if group.file_index >= group.motions.len() {
-                group.file_index = 0;
-                true
-            } else {
-                false
-            }
-        };
-        let (group_index, file_index) = if wrapped {
-            ((index + 1) % stage.motion_groups.len(), 0)
-        } else {
-            (index, stage.motion_groups[index].file_index)
-        };
+        let (group_index, file_index) =
+            advance_motion_cursor(&mut stage.motion_groups, stage.motion_group_index);
         stage.motion_group_index = group_index;
         let motion = stage.motion_groups[group_index].motions[file_index].clone();
         stage
@@ -579,14 +570,13 @@ impl Live2dRenderer {
     // Internal helpers used by a future render loop
     // ------------------------------------------------------------------
 
-    /// Recompute the fit matrix and update the GPU transform.  Call this after
-    /// a surface resize or when attaching a new surface.
+    /// Recompute the fit matrix from the rest-pose bounds. Call this after a
+    /// surface resize or when attaching a new surface.
     ///
-    /// Uses the rest-pose bounds cached at load time instead of scanning
-    /// the current (possibly deformed) meshes: no mesh clone, no new
-    /// uniform buffer — the existing transform is updated in place. The
-    /// fit is therefore deterministic for a given surface size regardless
-    /// of the animation pose at resize time.
+    /// Uses the bounds cached at load time instead of scanning the current
+    /// (possibly deformed) meshes, so the fit is deterministic for a given
+    /// surface size regardless of the animation pose at resize time. The model
+    /// renderer uploads `fit_matrix` when it draws.
     pub(crate) fn recompute_fit(&mut self, width: u32, height: u32) {
         self.sync_model_size(width, height);
         let Some(stage) = self.stage.as_mut() else {
@@ -617,8 +607,9 @@ impl Live2dRenderer {
         }
     }
 
-    /// Compose `M_fit * gesture` analytically and upload the result to the
-    /// GPU transform buffer.  Call this each frame before drawing.
+    /// Compose `M_fit * gesture` analytically into `Stage::fit_matrix`, which the
+    /// model renderer uploads when it draws. Call this each frame before
+    /// drawing.
     pub(crate) fn update_composite_transform(&mut self) {
         let Some(stage) = self.stage.as_mut() else {
             return;
@@ -650,7 +641,8 @@ impl Live2dRenderer {
     // Frame update + render helpers
     // ------------------------------------------------------------------
 
-    /// Advance motion, physics, and deformable meshes, then update GPU buffers.
+    /// Advance motions, controllers, physics, pose, and the deformable meshes
+    /// for one frame. The model renderer writes the GPU buffers when it draws.
     fn update_frame(&mut self, dt: f32) -> Result<(), HostError> {
         // Copy the pointer target out of the shared slot before borrowing the
         // stage. The control surface only holds this lock for a scalar write,
@@ -746,10 +738,26 @@ impl Live2dRenderer {
         if stage.model_size == (width, height) {
             return;
         }
-        if let Err(e) = stage.model.resize(&self.device, width, height) {
-            log::warn!("[live2d] model renderer resize to {width}x{height} failed: {e}");
+        match stage.model.resize(&self.device, width, height) {
+            Ok(()) => {
+                stage.model_size = (width, height);
+                self.model_resize_warn_count = 0;
+            }
+            // Keep the old size so the next frame retries instead of drawing
+            // into targets the renderer was never resized for.
+            Err(e) => {
+                self.model_resize_warn_count += 1;
+                if self.model_resize_warn_count == 1
+                    || self.model_resize_warn_count.is_multiple_of(300)
+                {
+                    log::warn!(
+                        "[live2d] model renderer resize to {width}x{height} failed \
+                         ({} attempts so far): {e}",
+                        self.model_resize_warn_count
+                    );
+                }
+            }
         }
-        stage.model_size = (width, height);
     }
 
     // ------------------------------------------------------------------
@@ -1076,9 +1084,6 @@ impl Live2dRenderer {
     }
 }
 
-/// Append imported groups to `target`, skipping invalid/duplicate names and
-/// groups whose files all fail to parse. Warnings are user-adjacent strings
-/// without full filesystem paths.
 /// Starts the model's idle motion when nothing else is playing.
 fn play_idle_motion(
     animator: &mut ModelAnimator,
@@ -1096,6 +1101,29 @@ fn play_idle_motion(
         .play(MotionPlayer::new(motion.clone()), MotionPriority::Idle);
 }
 
+/// Advances the motion cursor by one file and returns the group/file to play,
+/// wrapping to the next group from its first file.
+///
+/// Groups are never empty — the loaders drop empty ones — so the returned
+/// indexes always address a real motion.
+fn advance_motion_cursor(groups: &mut [MotionGroupCache], index: usize) -> (usize, usize) {
+    let group = &mut groups[index];
+    group.file_index += 1;
+    if group.file_index < group.motions.len() {
+        return (index, group.file_index);
+    }
+    group.file_index = 0;
+    let next = (index + 1) % groups.len();
+    // Start the new group at its first file. Its stored cursor is a leftover
+    // from an earlier visit; leaving it there made the next tap resume
+    // mid-group and skip files.
+    groups[next].file_index = 0;
+    (next, 0)
+}
+
+/// Appends imported groups to `target`, skipping invalid/duplicate names and
+/// groups whose files all fail to parse. Warnings are user-adjacent strings
+/// without full filesystem paths.
 fn append_imported_motion_groups(
     target: &mut Vec<MotionGroupCache>,
     imported: &[ImportedMotionGroup],
@@ -1141,12 +1169,25 @@ fn append_imported_motion_groups(
 mod tests {
     use super::*;
 
-    #[test]
-    fn idle_helper_starts_the_idle_motion_only_when_configured() {
-        let motion = mocari::json::Motion3::from_json_str(
+    fn one_motion() -> mocari::json::Motion3 {
+        mocari::json::Motion3::from_json_str(
             r#"{"Version":3,"Meta":{"Duration":1.0,"Fps":30,"Loop":true,"CurveCount":1,"TotalSegmentCount":1,"TotalPointCount":0,"UserDataCount":0,"TotalUserDataSize":0},"Curves":[{"Target":"Parameter","Id":"ParamAngleX","Segments":[0,0,0,1,1]}]}"#,
         )
-        .expect("motion parses");
+        .expect("motion parses")
+    }
+
+    fn motion_group(name: &str, motions: usize) -> MotionGroupCache {
+        MotionGroupCache {
+            name: name.to_string(),
+            motions: (0..motions).map(|_| one_motion()).collect(),
+            file_index: 0,
+            source: MotionGroupSource::Model,
+        }
+    }
+
+    #[test]
+    fn idle_helper_starts_the_idle_motion_only_when_configured() {
+        let motion = one_motion();
         let groups = vec![MotionGroupCache {
             name: "idle".to_string(),
             motions: vec![motion],
@@ -1161,6 +1202,22 @@ mod tests {
         let mut unconfigured = ModelAnimator::default();
         play_idle_motion(&mut unconfigured, &groups, None);
         assert!(unconfigured.motions.is_empty());
+    }
+
+    /// Cycling past a group's last file must start the next group at its first
+    /// file, even when that group's stored cursor came from an earlier visit.
+    #[test]
+    fn a_group_wrap_starts_the_next_group_at_its_first_file() {
+        let mut groups = vec![motion_group("idle", 2), motion_group("wave", 3)];
+        groups[0].file_index = 1;
+        groups[1].file_index = 2; // leftover cursor from an earlier visit
+
+        assert_eq!(advance_motion_cursor(&mut groups, 0), (1, 0));
+        assert_eq!(
+            groups[1].file_index, 0,
+            "the wrapped-to group must start at its first file"
+        );
+        assert_eq!(advance_motion_cursor(&mut groups, 1), (1, 1));
     }
 
     #[test]

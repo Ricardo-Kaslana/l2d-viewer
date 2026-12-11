@@ -130,13 +130,20 @@ struct ConfigFile {
 }
 
 /// Resolves the configured test models from the process environment, searching
-/// for [`CONFIG_FILE_NAME`] from this crate upwards (that is, the repository
-/// root).
+/// for [`CONFIG_FILE_NAME`] from the current directory upwards (normally the
+/// repository root).
 pub fn resolve() -> Result<TestModels, TestModelError> {
-    resolve_with(
-        &EnvSources::from_process(),
-        Path::new(env!("CARGO_MANIFEST_DIR")),
-    )
+    resolve_with(&EnvSources::from_process(), &default_search_root())
+}
+
+/// Search root for the config file: the process's working directory.
+///
+/// Cargo runs tests and examples from the package directory, so walking up
+/// still finds the repository root. A compile-time `CARGO_MANIFEST_DIR` would
+/// instead name the machine that built the crate, which need not exist when the
+/// binary runs elsewhere.
+fn default_search_root() -> PathBuf {
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
 /// Resolves the configured test models without touching the process
@@ -255,10 +262,7 @@ pub fn stress_model_paths() -> Vec<PathBuf> {
 /// instead of aborting through a panic, which a caller that silences panics
 /// could turn into a silent failure.
 pub fn try_sweep_model_paths() -> Result<Vec<PathBuf>, TestModelError> {
-    sweep_with(
-        &EnvSources::from_process(),
-        Path::new(env!("CARGO_MANIFEST_DIR")),
-    )
+    sweep_with(&EnvSources::from_process(), &default_search_root())
 }
 
 fn sweep_with(env: &EnvSources, search_root: &Path) -> Result<Vec<PathBuf>, TestModelError> {
@@ -555,8 +559,8 @@ mod tests {
             json_path(&scratch.path().join("models"))
         ));
 
-        // Mirrors cargo: the test binary is compiled with the crate directory
-        // as CARGO_MANIFEST_DIR, which sits two levels below the repo root.
+        // Mirrors cargo: the test binary runs from the crate directory, which sits
+        // two levels below the repo root.
         let nested = scratch.path().join("crates/mocari_host");
         fs::create_dir_all(&nested).unwrap();
         let models = resolve_with(&EnvSources::default(), &nested).unwrap();
