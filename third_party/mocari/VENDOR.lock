@@ -8,7 +8,7 @@
 # baseline-source   = "crates.io"
 # upstream-git-sha1 = "7146a333ed4926feff8a2da62da5eed7fc84c51e"
 # crate-sha256      = "bbd5383908832a6d680f1c25d21055727cbd598d0b7b685ca767570b02535371"
-# patch-set         = "patches/series (stage 1, 6 patches)"
+# patch-set         = "patches/series (stage 1, 5 patches)"
 # hashed-scope      = "src/, tests/, examples/, Cargo.toml, Cargo.lock"
 # excluded          = "README.md, LICENSE, UPSTREAM.md, VENDOR.lock, target/"
 
@@ -75,7 +75,7 @@ sha256 1d4499a8f6331cae3902693e7b534badfc487ce23820e07138d8c220db17fce1  src/ren
 sha256 66d979381515ce34eecec3e8530ffaca15b77e578e44107da3c1322135c0d154  src/render/wgpu/model.rs
 sha256 54fca4a711cbbd3b525a564b497ad5c28e24150f0e123c65cec27e3aba184722  src/render/wgpu/pipeline.rs
 sha256 b5c9e781a45b1a05f71185e1785f7434f7ecd4252fb8c22134f693bbf97f4db1  src/render/wgpu/texture.rs
-sha256 d945a4d91a64dcbe7ee3435014d3d7d2736bba692d9e10e093354522dec08d08  src/runtime.rs
+sha256 652eea9848e0c4a1682296be5ad1ae60ab9db3f121b911f32a84a65d8391410c  src/runtime.rs
 sha256 0b9db85cb9209b17e69a6100cff1758a59841dc9c37876d9808d3afe6620a597  src/test_support.rs
 sha256 66ae676c1efce283b85a7b7f104937e06059da0bf43ef66b24bdaea364988a67  tests/core.rs
 sha256 88be7701d4acd8a3ac422c3b2d0ebc9d3bf290334722891cdaa33239a5a5e976  tests/core_deformers.rs

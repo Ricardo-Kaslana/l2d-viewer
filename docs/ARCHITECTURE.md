@@ -13,7 +13,7 @@ bridge moves control calls and frame events across the boundary.
 | FRB bridge | `app/lib/src/rust/`, `crates/mocari_host/src/frb_api.rs` | Generated Dart bindings and `RendererHandle` control surface |
 | Host runtime | `crates/mocari_host/src/` | Model loading, gestures, fitting, frame loop, platform surfaces |
 | Model runtime | `third_party/mocari/` | Cubism-compatible parsing, motion/physics evaluation, mesh generation |
-| GPU renderer | `crates/mocari_host/src/render/`, Mocari's wgpu backend | Two-pass mask/model rendering |
+| GPU renderer | `crates/mocari_host/src/render/`, Mocari's wgpu backend | `WgpuModelRenderer`: mask passes, nested offscreen compositing, model pass |
 | Remote catalog | `server/` | Generates `pkg-index/v1` and serves ZIP packages |
 
 ## Data flow
@@ -24,8 +24,9 @@ bridge moves control calls and frame events across the boundary.
    its path and the Viewer calls `RendererHandle.loadModel`.
 3. Rust validates textures before handing the model to Mocari, builds GPU
    resources, and starts the platform frame loop.
-4. Each tick evaluates motions/physics, updates meshes, renders the mask pass,
-   renders the model pass, and presents or copies the frame.
+4. Each tick evaluates motions/physics, updates meshes, draws the model
+   (masks, offscreen layers, and the model pass are encoded by Mocari's model
+   renderer), then presents or copies the frame.
 5. Flutter receives a `FrameEvent.updated` with a texture id/handle and paints
    it with `Texture`.
 
@@ -65,7 +66,8 @@ in `docs/postmortem/`.
 
 1. Acquire a frame, encode both passes, submit, then present (or copy) and
    schedule the next tick.
-2. The mask pass runs before the model pass, with Mocari's clipping resources.
+2. Mocari's `WgpuModelRenderer` draws the mask passes before the model and
+   composites nested offscreen groups; do not split or reorder those passes.
 3. The shared Windows texture is never written by multiple draw calls
    directly. Render to the private target and copy atomically.
 4. `FrameEvent.updated` may only be emitted after the GPU copy fence for that

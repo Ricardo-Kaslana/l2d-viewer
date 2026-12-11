@@ -148,7 +148,6 @@ pub struct ModelRuntime {
     parameter_repeat_overrides: Vec<Option<bool>>,
     model_repeat_override: Option<bool>,
     opacity: f32,
-    direct_drawable_rendering: bool,
     physics: Option<PhysicsRuntime>,
     part_index: HashMap<String, usize>,
     part_opacity_overrides: Vec<Option<f32>>,
@@ -241,7 +240,6 @@ impl ModelRuntime {
             parameter_repeat_overrides,
             model_repeat_override: None,
             opacity: 1.0,
-            direct_drawable_rendering: false,
             physics: None,
             part_index,
             part_opacity_overrides: vec![None; part_count],
@@ -326,24 +324,6 @@ impl ModelRuntime {
         if opacity.is_finite() {
             self.opacity = opacity.clamp(0.0, 1.0);
         }
-    }
-
-    /// Draws every mesh directly instead of compositing Mocari offscreen nodes.
-    ///
-    /// Mocari's model renderer draws offscreen-owned drawables into offscreen
-    /// targets; a caller that draws `meshes()` straight to the frame (as this
-    /// repository's host does) would draw their source meshes on top of the
-    /// model. Enabling this flag hides those drawables, reproducing the
-    /// pre-0.4.2 behavior until the host wires the offscreen compositor.
-    pub fn set_direct_drawable_rendering(&mut self, enabled: bool) {
-        if self.direct_drawable_rendering == enabled {
-            return;
-        }
-        self.direct_drawable_rendering = enabled;
-        // Force the next update to recompute visibility under the new rule.
-        self.last_parameter_values.clear();
-        self.last_opacity = -1.0;
-        let _ = self.update_meshes();
     }
 
     pub fn part_opacity_by_index(&self, index: usize) -> Option<f32> {
@@ -843,7 +823,6 @@ impl ModelRuntime {
         self.scratch.drawable_part_opacities = drawable_part_opacities;
         result?;
         self.apply_mesh_post_processing()?;
-        self.hide_uncomposited_offscreen_drawables();
         self.last_parameter_values
             .clone_from(&self.parameter_values);
         self.last_pose_opacities.clone_from(&self.pose_opacities);
@@ -851,17 +830,6 @@ impl ModelRuntime {
             .clone_from(&self.part_opacity_overrides);
         self.last_opacity = self.opacity;
         Some(())
-    }
-
-    fn hide_uncomposited_offscreen_drawables(&mut self) {
-        if !self.direct_drawable_rendering {
-            return;
-        }
-        for index in 0..self.meshes.len() {
-            if self.offscreen.drawable_offscreen_parent(index).is_some() {
-                self.meshes[index].set_opacity(0.0);
-            }
-        }
     }
 
     fn rebuild_or_update_meshes(&mut self, drawable_part_opacities: &[f32]) -> Option<()> {
@@ -1084,28 +1052,6 @@ mod tests {
         assets::load_model_runtime,
         moc3::{Moc3ArtMeshInfo, Moc3ArtMeshes, Moc3OffscreenInfo, Moc3Parts},
     };
-
-    #[test]
-    #[ignore = "requires L2D_TEST_MODEL"]
-    fn direct_rendering_hides_offscreen_source_drawables() {
-        // A model without offscreen groups exercises the no-op path only; the
-        // assertion below skips when the supplied model has none.
-        let Some(model_path) = crate::test_support::test_model_path() else {
-            panic!("set L2D_TEST_MODEL to a valid .model3.json");
-        };
-        let mut model = load_model_runtime(&model_path).unwrap();
-        let runtime = model.runtime_mut();
-        runtime.set_direct_drawable_rendering(true);
-
-        let mut checked = 0;
-        for (index, mesh) in runtime.meshes().iter().enumerate() {
-            if runtime.drawable_offscreen_parent(index).is_some() {
-                assert_eq!(mesh.opacity(), 0.0, "offscreen drawable {index} is visible");
-                checked += 1;
-            }
-        }
-        println!("checked {checked} offscreen-sourced drawables");
-    }
 
     #[test]
     #[ignore = "requires L2D_TEST_MODEL"]

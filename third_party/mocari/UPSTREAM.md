@@ -17,10 +17,10 @@ concrete patch notes.
 
 0.4.2 absorbed most of what this tree used to carry locally (keyform slot
 allocation, incremental mesh updates, the out-of-range disable mechanism,
-deformer evaluation order, and renderer upload gating), and changed one
-behavior the host depends on: offscreen-owned drawables are no longer hidden.
-What remains is small and listed below; the upgrade record at the end says
-what was dropped or added on purpose.
+deformer evaluation order, and renderer upload gating) and added offscreen
+compositing, which the host now uses through `WgpuModelRenderer`. What remains
+is small and listed below; the upgrade record at the end says what was dropped
+on purpose.
 
 ## Provenance ledger
 
@@ -56,7 +56,6 @@ crate because upstream ships a few CRLF files.
 | `0003-negative-mask-placeholders` | `moc3/drawable.rs`, `tests/moc3_art_meshes.rs` | `drops_negative_mask_indices_from_drawable_mesh`, `drops_all_negative_masks_leaving_drawable_unmasked` | local-only |
 | `0004-texture-mip-chain` | `render/wgpu/{texture,pipeline}.rs` | `texture::tests` (four unit tests, `--features wgpu`) | local-only (quality) |
 | `0005-out-of-range-tolerance` | `core/keyforms.rs`, `moc3/{keyform_bindings,parts}.rs`, `runtime.rs` | four `keyform_bindings::tests`, `parts::out_of_range_part_hides_its_drawables` | local-only; upstream-PR candidate |
-| `0006-direct-drawable-rendering` | `runtime.rs` | `runtime::tests::direct_rendering_hides_offscreen_source_drawables` (`L2D_TEST_MODEL`) | local-only; upstream API candidate |
 
 Every patch is independently applicable and keeps `cargo check --lib` green;
 no bundling exception is in force. The fixture patch is first so later stages
@@ -106,20 +105,18 @@ straight-alpha weighted box filtering, and `pipeline.rs` samples trilinearly.
 A plain average would bleed the color of fully transparent texels into edge
 mips and produce dark fringes. Load-time only; no per-frame cost.
 
-### Direct drawable rendering (offscreen sources stay hidden)
+### Offscreen compositing (host integration, no vendor patch)
 
-0.4.2 stopped zeroing the drawables owned by an offscreen group: its new
-`WgpuModelRenderer` draws them into offscreen targets and composites the
-result. `crates/mocari_host` still draws `runtime.meshes()` straight to the
-frame, so those source meshes would appear on top of the model and models
-with offscreen effects would show duplicated art.
+0.4.2 renders the model through `WgpuModelRenderer`: it owns mesh buffers,
+clipping masks, nested offscreen layers, and the composite passes, and draws
+everything into one target. `crates/mocari_host` now uses it instead of driving
+the mask/model passes itself, so offscreen effects composite correctly and no
+source drawable is drawn twice. The host still copies the private target into
+the shared Windows texture once, preserving the ANGLE sampling invariant.
 
-`ModelRuntime::set_direct_drawable_rendering(true)` restores the previous
-behavior: `update_meshes` zeroes the opacity of every drawable with an
-offscreen parent, and toggling the flag invalidates the update caches. The
-default is upstream behavior, so Mocari's own renderer is unaffected. The host
-enables it right after loading a model; remove that call when the host wires
-the offscreen compositor.
+An earlier 0.4.2 revision of this tree carried a
+`set_direct_drawable_rendering(true)` counter-patch that hid offscreen-owned
+drawables; it was removed when the host adopted the compositing renderer.
 
 ### Behavior adopted from upstream 0.4.2 (do not re-patch)
 
@@ -157,12 +154,11 @@ assets to be placed in the gitignored `third_party/mocari/assets/` directory.
   pristine 0.4.2 commit, then one commit per surviving patch, exported with
   `git diff` and replayed by `scripts/vendor-mocari.sh`. Conflicts never
   reached a non-building state; each stage keeps `cargo check --lib` green.
-- **Result.** Six patches, but a different six: two retired
+- **Result.** Six patches became five: two retired
   (`0004-renderer-buffer-uploads`, `0006-incremental-mesh-update`), one shrank
-  to the tolerance and part-cascade delta (`0005`), the mip chain survived as
-  the new `0004`, and `0006-direct-drawable-rendering` was added for the
-  offscreen-source visibility change. Local delta fell from 1688 inserted
-  lines to 594 inserted / 146 deleted across 12 files.
+  to the tolerance and part-cascade delta (`0005`), and the mip chain survived
+  as the new `0004`. Local delta fell from 1688 inserted lines to 540 inserted
+  / 146 deleted across 12 files.
 - **Gates.** `bash scripts/vendor-mocari.sh --verify`,
   `cargo test --manifest-path third_party/mocari/Cargo.toml --lib` (8 passed,
   6 ignored), the manifest guard, `cargo test --workspace`, `cargo fmt --all`,
@@ -181,9 +177,9 @@ this tree as ours, new crate as theirs) with line endings normalized.
 | 0.4.1 | 2026-11-13 | `29a4792f…` | folded into the 0.4.2 rehearsal | superseded by 0.4.2 |
 | 0.4.2 | 2026-12-05 | `7146a333…` | 9 files, 44 conflict hunks; four local patches absorbed | adopted 2026-12-11 |
 
-0.4.2 also ships capabilities the host does not consume yet: blend shapes,
-offscreen compositing nodes, a motion manager, and parameter repeat flags.
-They are available in the crate but not wired into the Viewer.
+0.4.2 also ships a motion manager and parameter repeat flags that the host
+does not consume yet; blend shapes are evaluated inside the mesh build, so
+they already affect rendering. Offscreen compositing is used now.
 
 ## Upgrading
 

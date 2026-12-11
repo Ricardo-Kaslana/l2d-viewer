@@ -14,10 +14,7 @@ use mocari::{
     assets::load_model_runtime,
     core::Matrix44,
     motion::load_motion,
-    render::wgpu::{
-        WgpuClippingPlan, WgpuClippingResources, WgpuLive2dRenderer, WgpuMaskRenderTarget,
-        WgpuMeshBuffers, WgpuTexture, WgpuTransform,
-    },
+    render::wgpu::{WgpuLive2dRenderer, WgpuModelRenderer, WgpuTexture},
     MotionPlayer,
 };
 
@@ -27,8 +24,6 @@ use crate::render::fit::{fit_model_matrix, fit_model_scales, model_bounds};
 use crate::render::gesture::GestureSlot;
 use crate::render::motion_import::{load_group_motions, normalize_group_name, ImportedMotionGroup};
 use crate::render::shared_offscreen::SharedOffscreenTexture;
-
-const MASK_SIZE: u32 = 256;
 
 /// Upper bound on the per-frame `dt` passed to `update_frame`.
 ///
@@ -75,18 +70,20 @@ pub struct Live2dRenderer {
     /// in `update_frame` — an abnormal state would otherwise spam the
     /// log at 60Hz.
     update_mesh_warn_count: u32,
-    /// Throttle counter for `update_clipping_resources` errors in
-    /// `update_frame` (same 60Hz spam concern as above).
-    clipping_warn_count: u32,
 }
 
 pub struct Stage {
     pub runtime: mocari::ModelRuntime,
     pub textures: Vec<WgpuTexture>,
-    pub meshes: WgpuMeshBuffers,
-    pub clipping: WgpuClippingResources,
-    pub mask: WgpuMaskRenderTarget,
-    pub transform: WgpuTransform,
+    /// Mocari's model renderer: owns mesh buffers, clipping masks, and the
+    /// offscreen compositor, and draws the whole model into a target view.
+    pub model: WgpuModelRenderer,
+    /// Target size the model renderer was last sized for. `render_passes`
+    /// re-sizes it when the shared texture or surface size changes.
+    pub model_size: (u32, u32),
+    /// `fit * gesture`, composed analytically on the CPU and uploaded by the
+    /// model renderer each frame.
+    pub fit_matrix: Matrix44,
     pub motion_player: Option<MotionPlayer>,
     pub motion_groups: Vec<MotionGroupCache>,
     pub motion_group_index: usize,
@@ -160,7 +157,6 @@ impl Live2dRenderer {
                 a: 1.0,
             },
             update_mesh_warn_count: 0,
-            clipping_warn_count: 0,
         })
     }
 
@@ -194,21 +190,15 @@ impl Live2dRenderer {
         // that. Validate existence + dimensions before decoding.
         crate::render::preflight::validate_model3_textures(path)?;
 
-        let mut loaded = load_model_runtime(path).map_err(|e| {
+        let loaded = load_model_runtime(path).map_err(|e| {
             log::error!("[live2d] load_model_runtime failed: {e}");
             HostError::Load(LoadErrorKind::InvalidManifest(format!(
                 "load_model_runtime: {e}"
             )))
         })?;
-        // The host draws every drawable directly and does not composite Mocari
-        // offscreen nodes yet. Hide offscreen-owned source drawables so models
-        // with offscreen effects do not draw them on top of the model (the
-        // pre-0.4.2 behavior). See `third_party/mocari/UPSTREAM.md`.
-        loaded.runtime_mut().set_direct_drawable_rendering(true);
         log::info!("[live2d] model loaded, creating textures...");
         let rt = loaded.runtime().clone();
         let model_dir = loaded.model_dir().map(|p| p.to_path_buf());
-        let meshes = rt.meshes().to_vec();
 
         let textures: Vec<_> = loaded
             .textures()
@@ -229,32 +219,25 @@ impl Live2dRenderer {
                 HostError::Render(RenderErrorKind::Wgpu(format!("texture: {e}")))
             })?;
 
-        log::info!("[live2d] creating mesh buffers...");
-        let mesh = WgpuMeshBuffers::from_drawables(&self.device, &meshes)
-            .ok_or_else(|| HostError::Load(LoadErrorKind::MissingFile("no drawables".into())))?;
-
-        log::info!("[live2d] creating clipping resources...");
-        let mut cp = WgpuClippingPlan::from_mesh_buffers(&mesh);
-        cp.assign_single_texture_layouts().map_err(|e| {
-            HostError::Render(RenderErrorKind::Wgpu(format!("clipping layout: {e}")))
-        })?;
-        cp.prepare_single_texture_masks(&mesh).map_err(|e| {
-            HostError::Render(RenderErrorKind::Wgpu(format!("clipping masks: {e}")))
-        })?;
-        let clip = self
-            .renderer
-            .create_clipping_resources(&self.device, &cp)
-            .map_err(|e| HostError::Render(RenderErrorKind::Wgpu(format!("clipping: {e}"))))?;
-        let mask = self
-            .renderer
-            .create_mask_render_target(&self.device, MASK_SIZE)
-            .map_err(|e| HostError::Render(RenderErrorKind::Wgpu(format!("mask: {e}"))))?;
+        log::info!("[live2d] creating model renderer (meshes, masks, offscreens)...");
+        // The offscreen path always renders into a `DEFAULT_FORMAT` shared
+        // texture; a surface (Android) renders with the configured swapchain
+        // format. They match unless the adapter rejected `DEFAULT_FORMAT`.
+        let target_format = self
+            .surface_config
+            .as_ref()
+            .map(|config| config.format)
+            .unwrap_or(DEFAULT_FORMAT);
+        let model = WgpuModelRenderer::new(&self.device, &rt, target_format, win_w, win_h)
+            .map_err(|e| {
+                log::error!("[live2d] model renderer creation failed: {e}");
+                HostError::Render(RenderErrorKind::Wgpu(format!("model renderer: {e}")))
+            })?;
 
         log::info!("[live2d] computing fit matrix...");
-        let fit = fit_model_matrix(&meshes, win_w, win_h);
-        let rest_bounds = model_bounds(&meshes);
+        let fit = fit_model_matrix(rt.meshes(), win_w, win_h);
+        let rest_bounds = model_bounds(rt.meshes());
         let fit_center = rest_bounds.map(|(_, _, cx, cy)| (cx, cy));
-        let xform = self.renderer.create_transform(&self.device, &fit);
 
         let base = model_dir
             .as_deref()
@@ -310,10 +293,9 @@ impl Live2dRenderer {
         self.stage = Some(Stage {
             runtime: rt,
             textures,
-            meshes: mesh,
-            clipping: clip,
-            mask,
-            transform: xform,
+            model,
+            model_size: (win_w, win_h),
+            fit_matrix: fit,
             motion_player: player,
             motion_groups,
             motion_group_index,
@@ -463,6 +445,7 @@ impl Live2dRenderer {
     /// fit is therefore deterministic for a given surface size regardless
     /// of the animation pose at resize time.
     pub(crate) fn recompute_fit(&mut self, width: u32, height: u32) {
+        self.sync_model_size(width, height);
         let Some(stage) = self.stage.as_mut() else {
             return;
         };
@@ -483,7 +466,7 @@ impl Live2dRenderer {
         stage.fit_scale_y = m.scale_y();
         stage.fit_tx = m.as_slice()[12];
         stage.fit_ty = m.as_slice()[13];
-        stage.transform.update_matrix(&self.queue, &m);
+        stage.fit_matrix = m;
         // Keep the shared gesture slot in sync with the new fit so
         // pan/zoom from the FRB handle use the post-resize scalars.
         if let Ok(mut g) = self.gesture.lock() {
@@ -517,7 +500,7 @@ impl Live2dRenderer {
         let mut m = Matrix44::identity();
         m.scale(sx, sy);
         m.translate(tx, ty);
-        stage.transform.update_matrix(&self.queue, &m);
+        stage.fit_matrix = m;
     }
 
     // ------------------------------------------------------------------
@@ -557,130 +540,59 @@ impl Live2dRenderer {
             }
         }
 
-        // Update GPU vertex/index buffers and refresh clipping if bounds changed.
-        let meshes = stage.runtime.meshes();
-        let up = stage.meshes.update_drawables(&self.queue, meshes);
-        if let Ok(ref info) = up {
-            if info.bounds_changed() || info.visibility_changed() {
-                let mut cp = WgpuClippingPlan::from_mesh_buffers(&stage.meshes);
-                if let Err(e) = cp.assign_single_texture_layouts() {
-                    log::warn!(
-                        "[live2d] update_frame: assign_single_texture_layouts failed: {e:?}"
-                    );
-                }
-                if let Err(e) = cp.prepare_single_texture_masks(&stage.meshes) {
-                    log::warn!("[live2d] update_frame: prepare_single_texture_masks failed: {e:?}");
-                }
-                // Bounds change on virtually every animation frame, so this
-                // runs at ~60Hz. Prefer the in-place uniform/bind-group
-                // update (zero allocation); it returns `Ok(false)` when the
-                // clipping structure no longer matches (mask count / layout
-                // changed) — only then pay for a full rebuild.
-                let updated = match self.renderer.update_clipping_resources(
-                    &self.queue,
-                    &mut stage.clipping,
-                    &cp,
-                ) {
-                    Ok(updated) => updated,
-                    Err(e) => {
-                        self.clipping_warn_count += 1;
-                        if self.clipping_warn_count == 1
-                            || self.clipping_warn_count.is_multiple_of(300)
-                        {
-                            log::warn!(
-                                "[live2d] update_frame: update_clipping_resources failed \
-                                 ({} occurrences so far): {e:?}",
-                                self.clipping_warn_count
-                            );
-                        }
-                        false
-                    }
-                };
-                if !updated {
-                    match self.renderer.create_clipping_resources(&self.device, &cp) {
-                        Ok(cr) => stage.clipping = cr,
-                        Err(e) => {
-                            log::warn!(
-                                "[live2d] update_frame: create_clipping_resources failed: {e:?}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
-        // Compose fit * gesture and upload to GPU.
+        // Compose fit * gesture. The model renderer uploads the vertex
+        // buffers, recomputes clipping bounds, and composites offscreens when
+        // it draws.
         self.update_composite_transform();
 
         Ok(())
     }
 
-    /// Execute the two-pass render (mask + model) into `target_view`.
-    fn render_passes(
-        &self,
+    /// Draw the model into `target_view`.
+    ///
+    /// Mocari's `WgpuModelRenderer` owns mesh buffers, clipping masks, and the
+    /// offscreen compositor. It draws the mask passes before the model and
+    /// composites nested offscreen groups into the target, so the host no
+    /// longer drives individual passes. The single copy into the shared
+    /// texture stays in `render_to_texture_submit`.
+    ///
+    /// An associated function rather than a method so callers can hold a
+    /// borrow of another `Live2dRenderer` field (the shared texture view)
+    /// while the stage is borrowed mutably.
+    fn render_stage(
+        stage: &mut Stage,
+        queue: &wgpu::Queue,
+        clear: wgpu::Color,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
     ) -> Result<(), HostError> {
-        let stage = self
-            .stage
-            .as_ref()
-            .ok_or(HostError::Render(RenderErrorKind::NoModel))?;
-
-        // Pass 1: draw masks to mask render target
-        {
-            let mut mp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("mask"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: stage.mask.view(),
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            let _ = self.renderer.draw_masks_with_textures(
-                &mut mp,
-                &stage.meshes,
-                &stage.clipping,
+        stage
+            .model
+            .render(
+                queue,
+                encoder,
+                &stage.runtime,
                 &stage.textures,
-            );
-        }
+                &stage.fit_matrix,
+                target_view,
+                Some(clear),
+            )
+            .map_err(|e| HostError::Render(RenderErrorKind::Wgpu(format!("model render: {e}"))))
+    }
 
-        // Pass 2: draw model to target view
-        {
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("model"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(self.clear_color),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            let _ = self.renderer.draw_with_textures_clipping_and_transform(
-                &mut rp,
-                &stage.meshes,
-                &stage.textures,
-                &stage.clipping,
-                &stage.mask,
-                &stage.transform,
-            );
+    /// Keeps the model renderer's offscreen layers and pipelines sized for the
+    /// current target. Cheap when the size is unchanged.
+    fn sync_model_size(&mut self, width: u32, height: u32) {
+        let Some(stage) = self.stage.as_mut() else {
+            return;
+        };
+        if stage.model_size == (width, height) {
+            return;
         }
-
-        Ok(())
+        if let Err(e) = stage.model.resize(&self.device, width, height) {
+            log::warn!("[live2d] model renderer resize to {width}x{height} failed: {e}");
+        }
+        stage.model_size = (width, height);
     }
 
     // ------------------------------------------------------------------
@@ -750,6 +662,7 @@ impl Live2dRenderer {
             .offscreen_size
             .or_else(|| self.surface_config.as_ref().map(|c| (c.width, c.height)))
             .unwrap_or((512, 512));
+        self.sync_model_size(width, height);
 
         // (Re)create the shared D3D12 offscreen texture when its size
         // changes. `SharedOffscreenTexture::new` allocates a D3D12
@@ -783,7 +696,12 @@ impl Live2dRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("render_to_texture"),
             });
-        self.render_passes(&mut encoder, view)?;
+        let clear = self.clear_color;
+        let stage = self
+            .stage
+            .as_mut()
+            .ok_or(HostError::Render(RenderErrorKind::NoModel))?;
+        Self::render_stage(stage, &self.queue, clear, &mut encoder, view)?;
         // Single GPU copy: private → shared. This is the only write to
         // the shared D3D12 resource, so ANGLE either sees the previous
         // complete frame or the new one — never a mask-only or
@@ -855,6 +773,13 @@ impl Live2dRenderer {
         self.last_frame_time = Some(now);
 
         self.update_frame(dt)?;
+        if let Some((width, height)) = self
+            .surface_config
+            .as_ref()
+            .map(|config| (config.width, config.height))
+        {
+            self.sync_model_size(width, height);
+        }
 
         let view = out
             .texture
@@ -864,7 +789,12 @@ impl Live2dRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("render_to_surface"),
             });
-        self.render_passes(&mut encoder, &view)?;
+        let clear = self.clear_color;
+        let stage = self
+            .stage
+            .as_mut()
+            .ok_or(HostError::Render(RenderErrorKind::NoModel))?;
+        Self::render_stage(stage, &self.queue, clear, &mut encoder, &view)?;
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(out);
 

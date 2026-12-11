@@ -47,13 +47,14 @@ The project intends to use semantic versioning for tagged releases.
 - The vendored Mocari runtime moved from 0.4.0 to 0.4.2. Upstream now provides
   incremental mesh updates, deformer evaluation order, and the Cubism
   out-of-range disable mechanism, so two local patches retired and the rest
-  shrank; a sixth patch keeps offscreen-owned drawables hidden while the host
-  still draws every mesh directly. Rendering behavior is unchanged: the
+  shrank. Model rendering now goes through Mocari's `WgpuModelRenderer`, which
+  composites offscreen groups and their blend modes; models with offscreen
+  effects render correctly instead of showing their source drawables. The
   out-of-range tolerance still comes from the model's parameter metadata
   (`10^-decimal_places`), and the negative-mask tolerance and texture mip chain
-  are retained. The crate also ships blend shapes, offscreen-compositing nodes,
-  a motion manager, and parameter repeat flags; the Viewer does not consume
-  them yet.
+  are retained. The crate also ships blend shapes, a motion manager, and
+  parameter repeat flags; blend shapes already affect rendering, the others are
+  not wired into the Viewer yet.
 - The Windows window now enforces a 480dp minimum client width, so it can no
   longer be dragged so narrow that the shell's controls overlap.
 - The Windows window now opens centered in the monitor's work area instead of

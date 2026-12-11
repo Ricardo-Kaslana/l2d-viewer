@@ -52,8 +52,10 @@ and Android checks explicitly.
 Read `docs/ARCHITECTURE.md` and the relevant postmortem before touching these
 paths.
 
-- Preserve acquire → two render passes → submit → present/copy → schedule.
-- Render masks before the model; preserve Mocari clipping and draw order.
+- Preserve acquire → model renderer passes → submit → present/copy → schedule.
+- Masks run before the model and offscreens composite inside
+  `WgpuModelRenderer`; preserve Mocari clipping, draw order, and the single
+  copy into the shared texture.
 - Never write the Windows shared texture from multiple draw calls. Render into
   the private target and copy once.
 - Emit `FrameEvent.updated` only after that frame's GPU copy has retired.

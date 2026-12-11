@@ -80,7 +80,7 @@ Rules are numbered so reviews and postmortems can cite them.
 | **S2** | Same as S1, with every local patch having an upstream issue or PR, and ≤ 2 remaining | Low | long-term |
 | **S3** | Dedicated fork with allocated maintenance budget | Highest, explicit decision | escape hatch |
 
-The project is at **S1**: six patches on the 0.4.2 baseline, replay verified
+The project is at **S1**: five patches on the 0.4.2 baseline, replay verified
 byte for byte against the constructed tree. Section 17 records the migration,
 the 0.4.2 upgrade, and the remaining gaps.
 
@@ -383,7 +383,7 @@ is how a fork rots.
 **S0 → S1 completed 2026-12-11.**
 **0.4.0 → 0.4.2 upgrade completed 2026-12-11.**
 
-- Six patches under `third_party/mocari/patches/`, ordered by `series`, on the
+- Five patches under `third_party/mocari/patches/`, ordered by `series`, on the
   0.4.2 baseline.
 - `scripts/vendor-mocari.sh` and `.ps1` rebuild the tree and support
   `--verify`; the pinned `mocari-0.4.2.crate` is committed under `upstream/`
@@ -397,11 +397,11 @@ is how a fork rots.
   (8 passed, 6 ignored), and `--features wgpu` adds the four texture tests
   (12 passed, 6 ignored).
 - The 0.4.2 port dropped `0004-renderer-buffer-uploads` (except its mip chain,
-  now patch `0004`) and `0006-incremental-mesh-update`, shrank the old
-  `0005-mesh-slot-evaluation` to the tolerance and part-cascade delta, and
-  added `0006-direct-drawable-rendering` because upstream stopped hiding
-  offscreen-owned drawables. Local delta fell from 1688 to 594 inserted lines;
-  `UPSTREAM.md` lists what upstream absorbed and what the host must not
+  now patch `0004`) and `0006-incremental-mesh-update`, and shrank the old
+  `0005-mesh-slot-evaluation` to the tolerance and part-cascade delta. The host
+  adopted Mocari's `WgpuModelRenderer` for offscreen compositing instead of
+  carrying a vendor counter-patch. Local delta fell from 1688 to 540 inserted
+  lines; `UPSTREAM.md` lists what upstream absorbed and what the host must not
   regress.
 - The out-of-range tolerance keeps model-free coverage: four unit tests pin the
   single/multi-key boundary asymmetry and the snap epsilon, and one parts test
@@ -415,9 +415,10 @@ Remaining work, in order:
 2. Run the asset-gated gates with a licensed model and record the manual GPU
    and Android checks before a release tag (V8). The 0.4.2 port was verified
    model-less.
-3. Decide whether to wire the new 0.4.2 capabilities (blend shapes, offscreen
-   compositing nodes, motion manager) into the host; each is a product feature,
-   not an upgrade requirement.
+3. Wire the remaining 0.4.2 capabilities (motion manager priorities/events,
+   parameter repeat flags, `ModelAnimator`). Offscreen compositing and blend
+   shapes are integrated; the rest are product features, not upgrade
+   requirements.
 
 ## Appendix A — Mocari facts
 
@@ -432,7 +433,7 @@ Remaining work, in order:
 | Dependency contract | edition 2024, `wgpu` 30.0.0, optional `wgpu` feature |
 | Integration point | root `Cargo.toml` `[patch.crates-io]` → `third_party/mocari` |
 | Pinned archive | `third_party/mocari/upstream/mocari-0.4.2.crate` (checksum above) |
-| Patch set | `third_party/mocari/patches/series`, six patches |
+| Patch set | `third_party/mocari/patches/series`, five patches |
 
 Upstream publishes no CHANGELOG, so release notes are derived from crate
 diffs; record what was reviewed in `UPSTREAM.md` rather than trusting memory.
@@ -445,7 +446,6 @@ diffs; record what was reviewed in `UPSTREAM.md` rather than trusting memory.
 | Parameter-derived out-of-range tolerance (`10^-decimal_places`, not a fixed 0.001) | `keyform_bindings` (`snap_epsilon`), `core/keyforms` (`keyform_axis_in_range`) | `keyform_bindings::tests::snap_epsilon_matches_parameter_decimal_places` and the boundary tests |
 | Negative drawable-mask placeholders (`-1` = no mask) are dropped rather than rejected | `moc3/drawable.rs` | `tests/moc3_art_meshes.rs`, `docs/postmortem/2026-08-01-invalid-mask-drawable-index.md` |
 | Full mip chain with alpha-weighted filtering, trilinear minification | `render/wgpu/{texture,pipeline}.rs`, `0004` | `texture::tests`, `MipmapFilterMode::Linear` in `pipeline.rs` |
-| Offscreen-owned drawables stay invisible when the caller draws meshes directly | `runtime.rs` (`set_direct_drawable_rendering`), `0006`; host enables it at load | `runtime::tests::direct_rendering_hides_offscreen_source_drawables` (asset-gated) |
 | Incremental mesh update equals a full rebuild | upstream 0.4.2 (`moc3/mesh_build.rs`, `runtime.rs`) | `tests/runtime.rs::incremental_glue_updates_match_fresh_instances_without_refreshing_every_mesh` (asset-gated) |
 | Two-pass rendering: mask pass before model pass, clipping and draw order preserved | `crates/mocari_host/src/render/`, Mocari clipping | `docs/ARCHITECTURE.md` rendering invariants |
 | No bundled model assets; no extraction | vendor crate and app | `AGENTS.md`, `scripts/check-public-tree.sh` |
