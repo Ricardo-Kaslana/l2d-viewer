@@ -585,6 +585,32 @@ void main() {
     },
   );
 
+  testWidgets('losing focus recentres the gaze', (tester) async {
+    final api = _FakeRendererApi(
+      motionGroups: ['Idle'],
+      frameEvents: [
+        FrameEvent.initial(width: 64, height: 64),
+        FrameEvent.updated(_handle()),
+      ],
+    );
+    await tester.pumpWidget(
+      _harness(
+        rendererApi: api,
+        selectedModelPath: '/models/test/test_model.model3.json',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+
+    expect(
+      api.clearLookAtCalls,
+      1,
+      reason: 'a backgrounded app must not keep the last pointer target',
+    );
+  });
+
   testWidgets(
     'live surface shows the current model name badge (suffix stripped)',
     (tester) async {
@@ -841,6 +867,12 @@ void main() {
       expect(api.parameterOverrides, isNotEmpty);
       expect(api.parameterOverrides.last.$1, 0);
       expect(api.parameterOverrides.last.$2, greaterThan(0.5));
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(
+        api.parameterOverrides.last.$2,
+        closeTo(slider.value, 1e-6),
+        reason: 'the bridge must receive the exact normalized slider position',
+      );
       expect(find.text('1 pinned / 1'), findsOneWidget);
 
       // Reset all releases every pin and the model-wide repeat override.
