@@ -1,0 +1,218 @@
+[mocari] Motion fades blend from the saved pose
+
+Problem: `ModelAnimator::update` resets parameters and part opacities to the
+model defaults, then applies motions with a fade weight. Every fade therefore
+interpolates from the rest pose rather than from the pose on screen. A looping
+motion re-fades at each loop boundary (`MotionPlayer::fade_start_time` returns
+the loop start), so an idle loop snaps the whole model to its defaults for one
+frame and eases back over the fade: measured on a local idle loop,
+`ParamAngleX` jumps from -3.47 to 0.00 at the boundary. Models that hide a limb
+variant through `PartOpacity` curves or a pose group show the limb turning
+transparent and easing back in, which viewers report as a playback defect.
+Change:  remember the parameter values, part opacities, and model opacity the
+previous frame's motions produced, and restore just the columns an active
+motion drives after the reset and before the motions re-apply. The controls
+that run afterwards still start from the defaults, so blink, breath, look-at
+and lip sync cannot accumulate across frames. `MotionPlayer` and
+`MotionManager` gain `part_opacity_indices` so the restore visits the driven
+parts instead of every part in the model.
+Why here: the reset order and the fade weights both live in this crate; the
+host cannot recover the pre-reset pose without duplicating the update sequence.
+Tests:   animation::tests::a_looping_fade_blends_from_the_saved_pose_not_the_model_default
+         (asset-gated on L2D_TEST_MODEL; without this patch the part opacity
+         ranges 0.25..1.0 across two loop boundaries instead of holding near
+         0.25)
+Upstream: upstream-pr candidate; matches the reference runtime's
+          `SaveParameters` / `LoadParameters` pair
+Refs:    third_party/mocari/UPSTREAM.md (0007)
+
+diff --git a/src/animation.rs b/src/animation.rs
+index 56fcdce..69d231d 100644
+--- a/src/animation.rs
++++ b/src/animation.rs
+@@ -208,6 +208,18 @@ pub struct ModelAnimator {
+     pub breath: Option<Breath>,
+     pub look_at: Option<LookAt>,
+     pub lip_sync: Option<LipSync>,
++    /// Parameter values produced by the previous frame's motions.
++    ///
++    /// The reference runtime loads the last saved pose before it ticks the
++    /// motion manager (`LoadParameters`/`SaveParameters` in the Cubism samples),
++    /// so a fade blends from what the viewer saw. Without it, a looping motion
++    /// fades from the model defaults at every loop boundary: the whole model
++    /// snaps to its rest pose for one frame and eases back over the fade.
++    pub saved_parameters: Vec<f32>,
++    /// Part opacities produced by the previous frame's motions.
++    pub saved_part_opacities: Vec<f32>,
++    /// Model opacity produced by the previous frame's motions.
++    pub saved_opacity: Option<f32>,
+ }
+ 
+ impl ModelAnimator {
+@@ -226,8 +238,14 @@ impl ModelAnimator {
+         runtime.reset_parameters();
+         runtime.reset_part_opacities();
+         runtime.set_opacity(1.0);
++        // Blend from the pose the viewer saw rather than from the model
++        // defaults the reset above just installed. Only parameters and parts
++        // an active motion drives are restored, so the controllers below still
++        // start from the defaults and cannot accumulate across frames.
++        self.restore_saved_pose(runtime);
+         self.motions.tick(delta);
+         self.motions.apply(runtime);
++        self.save_pose(runtime);
+         if let Some(blink) = &mut self.eye_blink {
+             blink.update(runtime, &self.motions, delta);
+         }
+@@ -247,6 +265,37 @@ impl ModelAnimator {
+         runtime.apply_pose(delta);
+         runtime.update_meshes()
+     }
++
++    fn restore_saved_pose(&self, runtime: &mut ModelRuntime) {
++        let parameter_count = runtime.parameter_values().len();
++        if self.saved_parameters.len() == parameter_count {
++            for (index, &value) in self.saved_parameters.iter().enumerate() {
++                if self.motions.affects_parameter(runtime, index) {
++                    runtime.set_parameter_by_index(index, value);
++                }
++            }
++        }
++        for index in self.motions.part_opacity_indices(runtime) {
++            if let Some(&value) = self.saved_part_opacities.get(index) {
++                runtime.set_part_opacity_by_index(index, value);
++            }
++        }
++        if let Some(opacity) = self.saved_opacity {
++            runtime.set_opacity(opacity);
++        }
++    }
++
++    fn save_pose(&mut self, runtime: &ModelRuntime) {
++        self.saved_parameters.clear();
++        self.saved_parameters
++            .extend_from_slice(runtime.parameter_values());
++        self.saved_part_opacities.clear();
++        self.saved_part_opacities.extend(
++            (0..runtime.part_ids().len())
++                .map(|index| runtime.part_opacity_by_index(index).unwrap_or(1.0)),
++        );
++        self.saved_opacity = Some(runtime.opacity());
++    }
+ }
+ 
+ fn finite(value: f32) -> f32 {
+@@ -262,3 +311,66 @@ fn positive(value: f32, fallback: f32) -> f32 {
+ fn valid_delta(delta: f32) -> f32 {
+     finite(delta).max(0.0)
+ }
++
++#[cfg(test)]
++mod tests {
++    use crate::{
++        assets::load_model_runtime,
++        json::Motion3,
++        motion::{MotionPlayer, MotionPriority},
++        ModelAnimator,
++    };
++
++    /// A looping motion must cross its loop boundary without snapping the
++    /// model back to its defaults.
++    ///
++    /// `update` resets parameters and part opacities to the model defaults
++    /// before it applies motions, so a fade that reads those defaults blends
++    /// from the rest pose instead of from the pose on screen. Every loop
++    /// boundary then shows a one-frame reset followed by the fade, which the
++    /// viewer reports as limbs turning transparent and easing back in. The
++    /// animator keeps the pose produced by the previous frame's motions and
++    /// restores it first, matching the reference runtime's `SaveParameters` /
++    /// `LoadParameters` pair.
++    #[test]
++    #[ignore = "requires L2D_TEST_MODEL"]
++    fn a_looping_fade_blends_from_the_saved_pose_not_the_model_default() {
++        let Some(path) = crate::test_support::test_model_path() else {
++            panic!("set L2D_TEST_MODEL to a valid .model3.json");
++        };
++        let loaded = load_model_runtime(&path).unwrap();
++        let mut runtime = loaded.runtime().clone();
++        runtime.clear_physics();
++
++        let part = runtime.part_ids()[0].clone();
++        let motion = Motion3::from_json_str(&format!(
++            r#"{{"Version":3,"FadeInTime":1.0,"FadeOutTime":1.0,"Meta":{{"Duration":1.0,"Fps":30.0,"Loop":true}},"Curves":[{{"Target":"PartOpacity","Id":"{part}","Segments":[0.0,0.25,0,1.0,0.25]}}]}}"#
++        ))
++        .unwrap();
++
++        let mut animator = ModelAnimator::default();
++        animator
++            .motions
++            .play(MotionPlayer::new(motion), MotionPriority::Idle);
++
++        let mut minimum = f32::MAX;
++        let mut maximum = f32::MIN;
++        for step in 0..90 {
++            animator.update(&mut runtime, 1.0 / 30.0).unwrap();
++            // Skip the initial fade-in; the assertion covers the loop
++            // boundaries the run crosses afterwards.
++            if step < 35 {
++                continue;
++            }
++            let opacity = runtime.part_opacity_by_index(0).unwrap();
++            minimum = minimum.min(opacity);
++            maximum = maximum.max(opacity);
++        }
++
++        assert!(
++            maximum < 0.3,
++            "a looping fade must blend from the saved pose, not the model \
++             default: opacity ranged {minimum}..{maximum}"
++        );
++    }
++}
+diff --git a/src/motion.rs b/src/motion.rs
+index 308718a..9bfc5a8 100644
+--- a/src/motion.rs
++++ b/src/motion.rs
+@@ -237,6 +237,22 @@ impl MotionPlayer {
+         })
+     }
+ 
++    /// Part indices whose opacity this motion drives.
++    ///
++    /// The animator restores these parts' previous opacity before the motion
++    /// fades them, so a loop boundary or a crossfade blends from the pose on
++    /// screen instead of from the model default.
++    pub fn part_opacity_indices<'a>(
++        &'a self,
++        runtime: &'a ModelRuntime,
++    ) -> impl Iterator<Item = usize> + 'a {
++        self.motion
++            .curves()
++            .iter()
++            .filter(|curve| curve.target() == "PartOpacity")
++            .filter_map(|curve| runtime.part_index(curve.id()))
++    }
++
+     pub fn apply(&self, runtime: &mut ModelRuntime) {
+         if self.stop_at.is_some() && self.finished {
+             return;
+@@ -427,6 +443,19 @@ impl MotionManager {
+         })
+     }
+ 
++    /// Part indices whose opacity at least one active motion drives.
++    pub fn part_opacity_indices(&self, runtime: &ModelRuntime) -> Vec<usize> {
++        let mut indices: Vec<usize> = self
++            .active
++            .iter()
++            .filter(|motion| !motion.player.is_finished())
++            .flat_map(|motion| motion.player.part_opacity_indices(runtime))
++            .collect();
++        indices.sort_unstable();
++        indices.dedup();
++        indices
++    }
++
+     pub fn is_empty(&self) -> bool {
+         self.active.iter().all(|motion| motion.player.is_finished())
+     }

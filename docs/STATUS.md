@@ -12,12 +12,12 @@
 | --- | --- | --- |
 | Windows render path | Working | Rust/wgpu renders to a D3D12 shared texture and Flutter displays it via `Texture`. Manually verified on a discrete NVIDIA GPU. |
 | Android render path | Working | wgpu Vulkan renders to a Flutter `SurfaceTexture` via `ANativeWindow`. Manually verified on a Mali GPU / Android 10 device. |
-| Rust model runtime | Working | Cubism-compatible parsing, motions, physics, clipping masks, and pose handling use the vendored Mocari 0.4.2 patch set (six patches). The asset-gated gate ran on 2026-12-11 against a 248-model library: eight ignored host tests pass and every model loads. The upgrade itself was verified model-less, and manual GPU/Android checks remain pending. |
-| Render pipeline | Working | Mask pass runs before the model; offscreen layers composite inside Mocari's `WgpuModelRenderer`; one copy into the shared texture preserves the ANGLE sampling invariant. |
+| Rust model runtime | Working | Cubism-compatible parsing, motions, physics, clipping masks, and pose handling use the vendored Mocari 0.4.2 patch set (eight patches). The asset-gated gate ran on 2026-12-11 against a 248-model library: eight ignored host tests pass and every model loads. The upgrade itself was verified model-less, and manual GPU/Android checks remain pending. |
+| Render pipeline | Working | Mask pass runs before the model; offscreen layers composite inside Mocari's `WgpuModelRenderer`; drawable vertices upload once per frame through one batched buffer write; one copy into the shared texture preserves the ANGLE sampling invariant. |
 | Zoom / pan / reset | Working | Viewer gestures and `render_poc` share fit/gesture math. Wheel zoom, drag pan, reset, keyboard shortcuts. |
 | Pointer-driven gaze | Working | Hovering or dragging on the render surface aims the head and eyes through `LookAt::set_target`, eased and clamped to Mocari's look-at space (`[-1, 1]`, mapped by the default binding to ±30° head angles and ±1 eye-ball offsets). Coordinates are normalized against the surface, so resize, zoom, and pan do not skew the target; leaving the surface or losing focus recentres it, and touch keeps the last gaze after release. |
 | Viewer shortcuts | Working (desktop) | Reset, zoom, arrow pan, tap, motion groups 1-9, FPS, no-UI, fullscreen, and an F1 help dialog. Hardware keyboards on Android are not a tested target. |
-| Motion selection | Working | Motion groups are exposed through FRB; the Viewer lists and triggers groups. Playback uses Mocari's `MotionManager` (priority + crossfade) and the idle group resumes after a triggered motion finishes. |
+| Motion selection | Working | Motion groups are exposed through FRB; the Viewer lists and triggers groups. Playback uses Mocari's `MotionManager` (priority + crossfade) and the idle group resumes after a triggered motion finishes. A looping motion fades from the pose that is on screen, so a loop restart no longer snaps the model to its rest pose (vendored patch `0007`). |
 | Idle animation | Working | Mocari's `ModelAnimator` runs eye-blink, breathing, look-at, and physics every frame. Expressions are parsed by the crate and the animator can play them, but the Viewer starts none (no expression UI); lip sync has no audio input yet. |
 | Parameter panel | Working (visual confirmation pending) | The control sheet lists every parameter with its model range, current value, and effective repeat flag. Sliders pin a parameter through Mocari's override hook, which survives the animator's per-frame reset (overrides apply after the controllers and before physics). The row menu sets a per-parameter repeat override or returns it to the model default; pins, repeat overrides, and the model-wide repeat mode are released by "reset all", and rows are disabled while that clear is in flight. The override round trip runs against a licensed model in the ignored suite; confirming the visual result under blink, gaze, and physics is still manual. |
 | Model compatibility | Working (local corpus) | 248 of 248 models in a local model library load and render offscreen frames (`cargo run -p mocari_host --release --example sweep_models`, 2026-12-11). The single gap, a degenerate glue entry, is fixed by vendored patch `0006`. Other libraries and paid samples are untested. |
@@ -72,8 +72,15 @@ cargo run -p mocari_host --release --example sweep_models
   saturates before the surface edge. Revisit if that aiming model feels wrong.
 - Vendored patch `0006` was verified by an offscreen corpus sweep, not in the
   Windows viewer or on Android; record both before a release tag.
-- Vendored patches `0005` and `0006` are still `local-only`; open upstream
-  issues or keep the audited series (`docs/VENDORING.md`).
+- Vendored patches `0005`, `0006`, and `0008` are `local-only` and `0007` is an
+  upstream-PR candidate; open the issues or keep the audited series
+  (`docs/VENDORING.md`).
+- Vendored patch `0007` (motion fade source) was verified headless against a
+  local model and by an asset-gated unit test; the loop-restart transition still
+  needs a human visual pass on Windows and Android.
+- Vendored patch `0008` (batched vertex uploads) was measured headless at
+  1280×720 on a local corpus; real-window frame pacing on Windows and Android
+  is still manual.
 - Lip sync and motion events are unexposed, which also leaves motion sound cues
   and motion user data unused.
 - Motion import only covers `motion3.json`; `motion3.json` user data and audio

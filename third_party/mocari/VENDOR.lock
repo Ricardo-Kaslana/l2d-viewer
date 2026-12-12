@@ -8,14 +8,14 @@
 # baseline-source   = "crates.io"
 # upstream-git-sha1 = "7146a333ed4926feff8a2da62da5eed7fc84c51e"
 # crate-sha256      = "bbd5383908832a6d680f1c25d21055727cbd598d0b7b685ca767570b02535371"
-# patch-set         = "patches/series (stage 1, 6 patches)"
+# patch-set         = "patches/series (stage 1, 8 patches)"
 # hashed-scope      = "src/, tests/, examples/, Cargo.toml, Cargo.lock"
 # excluded          = "README.md, LICENSE, UPSTREAM.md, VENDOR.lock, target/"
 
 sha256 ad2e583356f9d2c0744c66668d4cb9493d160ee718d9721a937f74688007c4d6  Cargo.lock
 sha256 5b6225e4b4b2b82af58aa8e4cd9c7884246f66522ac40af252c90eaca8033f3c  Cargo.toml
 sha256 e7fae1907af79e4159fda8f1af9d7864a5f84cd6013a3d19c5a901d027ee510d  examples/show_model.rs
-sha256 9835b728d9edc129f4ccbcbc081a0b1a8d3eb0e08025dd43d798d9770c869b3a  src/animation.rs
+sha256 6a197dd4fad84bfaf8c560c1317749c66644142eb2bd16cf391ae2a3e32382cf  src/animation.rs
 sha256 16531d02f21ac5b4ff8f2cffe6c36b938b33753535a957226b46bfc8632feb5f  src/assets.rs
 sha256 65a127f48037e5ae27599b25308bf4eae14b2a0f0e8a269515e853aa108450d2  src/core/art_mesh.rs
 sha256 119d1ad34f6d25920fc574f77f8bfdd312a822b43b64aad9cd6626c8405305f8  src/core/blend.rs
@@ -58,7 +58,7 @@ sha256 29bf520b2afde29488bf51514f7bc55a8e4e22366301d5d2e696e34c7b3e8956  src/moc
 sha256 d18f174516c1169684409e9488d5dac564fe5b3932a926d9168dd70765e0d592  src/moc3/offsets.rs
 sha256 c2a75439ec0a67fdfb23b2ea81784fcabf0d0e35f18e229fd209429fd1f72769  src/moc3/parse.rs
 sha256 e424f1f5c534e695049b40204a5a262e93ea9dcf795e0eca83ba113e90709a7e  src/moc3/parts.rs
-sha256 6f785d9b7454b13b590f4305f04f8ccbc5c2d5c7c3004515fe844baf451f3c83  src/motion.rs
+sha256 adaeda4ec498f604ebdb3ca67b4646db76d98975676d6c9514817a2c600e02e5  src/motion.rs
 sha256 afa50e55d2aa6556bc80fcdfce558624ef335b92e08dd511b5a13f06dd804375  src/render/common/clipping.rs
 sha256 ec608cdb909fbfe3b6c012098370156373e77bbe25d879ef5dcae283ddba3fe7  src/render/common/mod.rs
 sha256 154c3bcecde7855343384176e0505de754ebbceb613b451cd4e14a5a5564d322  src/render/common/vertex.rs
@@ -67,10 +67,10 @@ sha256 74552b8b4ec02b77525931a7dd3d504de6107b1fa74793f9767fa73e3135e8aa  src/ren
 sha256 865128e7fa18a8f9f2186af496413e7e833c9679c3d9c3f97bde131865b62b8a  src/render/shaders/live2d.wgsl
 sha256 652f3f5e3c002b8cda95c4755e822835762db566e296fa647d20297a712fedbf  src/render/shaders/live2d_masked.wgsl
 sha256 28f68603b585c19567dba04121d07d541f2e5efe53748761ccca364402e5476a  src/render/shaders/mask.wgsl
-sha256 fef2d8de2de37f152e07c3ef55fa6fc32e636b6165f63c1d9571b6d575300709  src/render/wgpu/buffers.rs
+sha256 81aafac15ecbe856e297311c9cf089a24c924d11b0aeab80ff2e42da3064b40c  src/render/wgpu/buffers.rs
 sha256 c387df6d8430a19bd725133a0be73d3ba6fef8d0dc9a27e4e5c67ab811dc9b97  src/render/wgpu/clipping.rs
 sha256 22d67648b84966b6739cb7b3b8e2ef98541cbfa9dcd6ca2c662b9b6e5b79640a  src/render/wgpu/composite.rs
-sha256 dd423215e6fe9ce1088b6acb826a4dc428c57b9a0ebc94418ce57591cfe2a95b  src/render/wgpu/draw.rs
+sha256 e93454198ee831cbaf7c589708e04f7bdce9b416c017352cda3af62a95d168e0  src/render/wgpu/draw.rs
 sha256 1d4499a8f6331cae3902693e7b534badfc487ce23820e07138d8c220db17fce1  src/render/wgpu/mod.rs
 sha256 66d979381515ce34eecec3e8530ffaca15b77e578e44107da3c1322135c0d154  src/render/wgpu/model.rs
 sha256 54fca4a711cbbd3b525a564b497ad5c28e24150f0e123c65cec27e3aba184722  src/render/wgpu/pipeline.rs
@@ -89,4 +89,4 @@ sha256 e512e796dada86a590cc8534959b99ea790a8dacd43d661322ba7c661670f5ee  tests/p
 sha256 c293e1bae538cf0c6fa765ad932d0f33a7353df608ce7fc93cbb57b4648cf853  tests/physics_math.rs
 sha256 c895bacddd1254a61d110f3db652a772b77c284dc172b7b1be37fc9793180d92  tests/render_common.rs
 sha256 46e94b45d2c6863e7595bacef4868e97d33040277e8d5c328b2addb583b175af  tests/runtime.rs
-sha256 0afff1a2351bb6466fa82d1e6fc20bf2311444265c74365a4ce09f931fed3a14  tests/wgpu_renderer.rs
+sha256 7ad22d5c2872fa76ad48acd706a4f3612950f56d4ae6d1e57834951704f87aba  tests/wgpu_renderer.rs

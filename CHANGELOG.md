@@ -54,6 +54,22 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Fixed
 
+- Motion playback no longer resets the model for a frame at every loop restart.
+  Mocari 0.4.2 began applying motion fades, but its animator reset parameters
+  and part opacities to the model defaults before a fade, so the fade blended
+  from the rest pose instead of from the pose on screen: a looping idle motion
+  snapped the whole model to its defaults once per loop and eased back over the
+  fade, and limbs that a `PartOpacity` curve or a pose group hides visibly
+  turned transparent and reappeared. Vendored patch `0007` keeps the pose the
+  previous frame's motions produced and fades from it.
+- Models with many drawables no longer cost several milliseconds of CPU per
+  frame to upload. Mocari 0.4.2 writes each changed drawable's vertices with its
+  own buffer write; an idle animation on an 878-drawable model issued about 500
+  writes and burned ~3.2 ms of CPU per frame, and a 2588-drawable model about
+  10 ms, which dropped the Viewer's frame rate. Vendored patch `0008` packs the
+  drawables into one vertex buffer and uploads the changed span once per frame
+  (frame cost measured headless at 1280×720: 878 drawables 5.7 → 3.6 ms, 2588
+  drawables 12.0 → 3.6 ms).
 - Importing, renaming, or deleting motions from the control sheet no longer
   fails after the sheet closes. Those flows now use the page's provider scope
   instead of the sheet's, which is disposed as soon as the sheet pops; before

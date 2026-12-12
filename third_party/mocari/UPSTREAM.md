@@ -51,12 +51,14 @@ crate because upstream ships a few CRLF files.
 
 | Patch | Scope | Tests | Upstream |
 | --- | --- | --- | --- |
-| `0001-asset-gated-test-fixtures` | `test_support.rs`, four test modules | vendor lib tests (9 passed, 6 ignored) | local-only (test hygiene) |
+| `0001-asset-gated-test-fixtures` | `test_support.rs`, four test modules | vendor lib tests (9 passed, 7 ignored) | local-only (test hygiene) |
 | `0002-build-metadata` | `Cargo.toml` (`[workspace]` + hand manifest) | `cargo check --lib` | local-only (packaging) |
 | `0003-negative-mask-placeholders` | `moc3/drawable.rs`, `tests/moc3_art_meshes.rs` | `drops_negative_mask_indices_from_drawable_mesh`, `drops_all_negative_masks_leaving_drawable_unmasked` | local-only |
 | `0004-texture-mip-chain` | `render/wgpu/{texture,pipeline}.rs` | `texture::tests` (four unit tests, `--features wgpu`) | local-only (quality) |
 | `0005-out-of-range-tolerance` | `core/keyforms.rs`, `moc3/{keyform_bindings,parts}.rs`, `runtime.rs` | four `keyform_bindings::tests`, `parts::out_of_range_part_hides_its_drawables` | local-only; upstream-PR candidate |
 | `0006-degenerate-glue-entries` | `moc3/glues.rs` | `glues::tests::degenerate_self_glue_entries_are_skipped` | local-only (reference-runtime parity) |
+| `0007-motion-fade-saved-pose` | `animation.rs`, `motion.rs` | `animation::tests::a_looping_fade_blends_from_the_saved_pose_not_the_model_default` (asset-gated) | upstream-PR candidate |
+| `0008-batched-vertex-uploads` | `render/wgpu/{buffers,draw}.rs`, `tests/wgpu_renderer.rs` | `buffers::tests::vertex_spans_are_contiguous_and_upload_aligned`, `buffers::tests::stage_vertex_update_reports_only_changed_bytes` | local-only (performance; upstream-issue candidate) |
 
 Every patch is independently applicable and keeps `cargo check --lib` green;
 no bundling exception is in force. The fixture patch is first so later stages
@@ -124,6 +126,51 @@ loads (motions=15, parameters=152) and the corpus is 248/248. The unit test
 fails without the patch (`None` instead of `Some(())`); the corpus run is
 asset-gated and local, driven by `crates/mocari_host/examples/sweep_models.rs`.
 
+### Motion fades blend from the saved pose
+
+`ModelAnimator::update` resets parameters and part opacities to the model
+defaults before it applies motions, and `MotionPlayer::apply` interpolates each
+fade weight against whatever value the runtime holds at that moment — the
+defaults. A looping motion re-fades at every loop boundary
+(`fade_start_time` returns the loop start), so an idle loop snapped the whole
+model to its rest pose for one frame and eased back over the fade. Measured on
+a local idle loop: `ParamAngleX` dropped from -3.47 to 0.00 at the boundary.
+Models that hide a limb variant through `PartOpacity` curves or a pose group
+showed the limb turning transparent and easing back in, which reads as a
+playback defect that was not present before 0.4.2 began applying fades.
+
+`0007` mirrors the reference runtime's `SaveParameters`/`LoadParameters` pair:
+the animator keeps the parameter values, part opacities, and model opacity the
+previous frame's motions produced, restores just the columns an active motion
+drives after the reset, and saves again right after `motions.apply`. The
+procedural controllers and physics still start from the defaults, so they
+cannot accumulate across frames. `MotionManager::part_opacity_indices` bounds
+the restore to the parts the active motions actually drive.
+
+Evidence: with the patch the same parameter stays continuous across the loop
+boundary (-3.465 -> -3.465), and the part-opacity test holds inside 0.25..0.25
+over two loop boundaries. Without it the same test ranges 0.25..1.0.
+
+### Batched vertex uploads
+
+`WgpuMeshBuffers::update_drawables` issued one `Queue::write_buffer` per changed
+drawable. An animated model changes several hundred drawables every frame, and
+the submit overhead dwarfed the bytes: 502 writes cost 3.2 ms of CPU per frame
+for an 878-drawable model at 1280x720, which raised the host frame cost from
+~1.0 ms on the 0.4.0 renderer to 5.7 ms after adopting `WgpuModelRenderer`. A
+2588-drawable model measured 12.0 ms/frame and visibly dropped frames.
+
+`0008` packs every drawable into one model-wide vertex buffer, records the byte
+span each drawable owns, keeps a shadow copy, encodes changed drawables into a
+reused scratch buffer, skips the write when the bytes are unchanged, and issues
+a single `write_buffer` covering the changed span per frame. Draws bind the
+shared buffer through the drawable's slice. Frame cost after the patch: 3.6 ms
+for 878 drawables and 3.6 ms for 2588 drawables (both 1280x720, headless).
+
+This revives the byte-span idea of the retired `0004-renderer-buffer-uploads`
+patch on top of 0.4.2's per-drawable revision gating; the two mechanisms
+compose (gate first, batch second).
+
 ### Offscreen compositing (host integration, no vendor patch)
 
 0.4.2 renders the model through `WgpuModelRenderer`: it owns mesh buffers,
@@ -146,8 +193,9 @@ drawables; it was removed when the host adopted the compositing renderer.
 - **Deformer evaluation order** is computed at parse time
   (`parse::hierarchy_order`), replacing the local depth sort.
 - **Renderer uploads** are gated by `Moc3DrawableMesh::vertex_revision` and
-  `DrawableInfo::update`, replacing the local shared-vertex-buffer and
-  byte-span diff design.
+  `DrawableInfo::update`. That gate is kept; `0008` only batches the writes it
+  lets through and drops the per-vertex byte scan, which measured slower than
+  the upload it avoided.
 - **Keyform slots** are plain `Vec`s again. The local inline `SmallBuf` buffer
   was dropped with 0005: dirty tracking means slot evaluation no longer runs
   for every drawable every frame. Re-evaluate only if profiling shows a
@@ -178,17 +226,20 @@ assets to be placed in the gitignored `third_party/mocari/assets/` directory.
 - **Result.** Six patches became five: two retired
   (`0004-renderer-buffer-uploads`, `0006-incremental-mesh-update`), one shrank
   to the tolerance and part-cascade delta (`0005`), and the mip chain survived
-  as the new `0004`. Local delta is 595 inserted and 145 deleted lines across
-  13 files, measured 2026-12-12 against the extracted crate over `src/`,
-  `tests/`, `examples/`, and `Cargo.toml`, down from 1688 inserted lines at
-  0.4.0.
+  as the new `0004`. Local delta is 903 inserted and 202 deleted lines across
+  18 files, measured 2026-12-12 against the extracted crate over `src/`,
+  `tests/`, `examples/`, and `Cargo.toml` — 595/145 across 13 files before
+  `0007` and `0008` — down from 1688 inserted lines at 0.4.0.
 - **After the port.** `0006-degenerate-glue-entries` was added on 2026-12-11
-  from a corpus sweep finding, so the tree now carries six patches; the table
-  above is the current list, this record is history.
+  from a corpus sweep finding, then `0007` (motion fades) and `0008` (batched
+  uploads) on 2026-12-12 from a playback and frame-rate report, so the tree
+  carries eight patches; the table above is the current list, this record is
+  history.
 - **Gates.** `bash scripts/vendor-mocari.sh --verify`,
   `cargo test --manifest-path third_party/mocari/Cargo.toml --lib` (9 passed,
-  6 ignored), the manifest guard, `cargo test --workspace`, `cargo fmt --all`,
-  and `cargo clippy --workspace --all-targets -- -D warnings` are green.
+  7 ignored; 15 passed, 7 ignored with `--features wgpu`), the manifest guard,
+  `cargo test --workspace`, `cargo fmt --all`, and
+  `cargo clippy --workspace --all-targets -- -D warnings` are green.
 - **Not run here.** No licensed model was available, so the asset-gated
   vendor tests and the manual GPU/Android checks were not executed. See
   `docs/VENDORING.md` V8; record them before a release tag.

@@ -367,7 +367,7 @@ fn creates_mask_pipeline_and_encodes_mask_draw_call() {
         pass.set_bind_group(0, texture.bind_group(), &[]);
         pass.set_bind_group(1, transform.bind_group(), &[]);
         pass.set_bind_group(2, params.bind_group(), &[]);
-        pass.set_vertex_buffer(0, drawable.vertex_buffer().slice(..));
+        pass.set_vertex_buffer(0, drawable.vertex_buffer_slice());
         pass.set_index_buffer(drawable.index_buffer().slice(..), wgpu::IndexFormat::Uint16);
         pass.draw_indexed(0..drawable.index_count(), 0, 0..1);
     }
@@ -431,7 +431,7 @@ fn creates_masked_pipeline_and_encodes_masked_draw_call() {
         pass.set_bind_group(1, transform.bind_group(), &[]);
         pass.set_bind_group(2, mask_target.bind_group(), &[]);
         pass.set_bind_group(3, clip_params.bind_group(), &[]);
-        pass.set_vertex_buffer(0, drawable.vertex_buffer().slice(..));
+        pass.set_vertex_buffer(0, drawable.vertex_buffer_slice());
         pass.set_index_buffer(drawable.index_buffer().slice(..), wgpu::IndexFormat::Uint16);
         pass.draw_indexed(0..drawable.index_count(), 0, 0..1);
     }

@@ -237,6 +237,22 @@ impl MotionPlayer {
         })
     }
 
+    /// Part indices whose opacity this motion drives.
+    ///
+    /// The animator restores these parts' previous opacity before the motion
+    /// fades them, so a loop boundary or a crossfade blends from the pose on
+    /// screen instead of from the model default.
+    pub fn part_opacity_indices<'a>(
+        &'a self,
+        runtime: &'a ModelRuntime,
+    ) -> impl Iterator<Item = usize> + 'a {
+        self.motion
+            .curves()
+            .iter()
+            .filter(|curve| curve.target() == "PartOpacity")
+            .filter_map(|curve| runtime.part_index(curve.id()))
+    }
+
     pub fn apply(&self, runtime: &mut ModelRuntime) {
         if self.stop_at.is_some() && self.finished {
             return;
@@ -425,6 +441,19 @@ impl MotionManager {
         self.active.iter().any(|motion| {
             !motion.player.is_finished() && motion.player.affects_parameter(runtime, index)
         })
+    }
+
+    /// Part indices whose opacity at least one active motion drives.
+    pub fn part_opacity_indices(&self, runtime: &ModelRuntime) -> Vec<usize> {
+        let mut indices: Vec<usize> = self
+            .active
+            .iter()
+            .filter(|motion| !motion.player.is_finished())
+            .flat_map(|motion| motion.player.part_opacity_indices(runtime))
+            .collect();
+        indices.sort_unstable();
+        indices.dedup();
+        indices
     }
 
     pub fn is_empty(&self) -> bool {

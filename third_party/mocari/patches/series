@@ -4,3 +4,5 @@
 0004-texture-mip-chain.patch
 0005-out-of-range-tolerance.patch
 0006-degenerate-glue-entries.patch
+0007-motion-fade-saved-pose.patch
+0008-batched-vertex-uploads.patch

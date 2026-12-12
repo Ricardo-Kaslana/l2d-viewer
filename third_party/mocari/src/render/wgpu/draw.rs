@@ -281,7 +281,7 @@ pub(super) fn draw_geometry(
     pass: &mut wgpu::RenderPass<'_>,
     drawable: &super::WgpuDrawableBuffers,
 ) {
-    pass.set_vertex_buffer(0, drawable.vertex_buffer().slice(..));
+    pass.set_vertex_buffer(0, drawable.vertex_buffer_slice());
     pass.set_index_buffer(drawable.index_buffer().slice(..), wgpu::IndexFormat::Uint16);
     pass.draw_indexed(0..drawable.index_count(), 0, 0..1);
 }

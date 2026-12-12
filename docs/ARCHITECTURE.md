@@ -66,6 +66,12 @@ model through Mocari's override hook, not by writing parameter values:
   is why a pinned parameter holds across frames while the rest of the model
   keeps blinking, breathing, and following the pointer, and why physics still
   sees the pinned value as input.
+- A motion fade never blends from those reset defaults: the animator keeps the
+  parameters, part opacities, and model opacity the previous frame's motions
+  produced and restores the columns an active motion drives before the fade is
+  applied (vendored patch `0007`). Without it every loop boundary would show a
+  one-frame reset to the rest pose, which reads as limbs turning transparent
+  and easing back in.
 - Repeat flags follow the precedence Mocari defines: a per-parameter override
   beats the model-wide override, which beats the flag the model authored. The
   row menu sets Wrap or Clamp, or returns the parameter to inherit (the
@@ -119,6 +125,9 @@ in `docs/postmortem/`.
    and schedule the next tick.
 2. Mocari's `WgpuModelRenderer` draws the mask passes before the model and
    composites nested offscreen groups; do not split or reorder those passes.
+   Drawable vertices live in one shared buffer and upload with a single
+   `write_buffer` per frame (vendored patch `0008`); keep the shadow copy and
+   the per-drawable spans in sync instead of reintroducing per-drawable buffers.
 3. The shared Windows texture is never written by multiple draw calls
    directly. Render to the private target and copy atomically.
 4. `FrameEvent.updated` may only be emitted after the GPU copy fence for that
