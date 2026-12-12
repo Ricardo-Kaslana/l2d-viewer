@@ -148,7 +148,7 @@ Read [`docs/MODELS.md`](docs/MODELS.md) before adding or distributing assets.
 - Rust `1.97.1` (pinned in `rust-toolchain.toml`)
 - Flutter `3.35.5` / Dart `3.9.2`
 - Windows: Visual Studio with the Desktop C++ workload and a D3D12-capable GPU
-- Android: JDK 17, Android SDK, and Android NDK `r26d`
+- Android: JDK 17, Android SDK, and Android NDK `r27` (`27.0.12077973`)
 - Python 3.10+ only for the optional `server/` catalog generator
 
 ## Quick start
@@ -191,14 +191,14 @@ cargo run -p mocari_host --example render_poc -- "D:\models\model\model.model3.j
 Set `ANDROID_NDK_HOME`, then use the cross-platform staging script and build:
 
 ```bash
-export ANDROID_NDK_HOME=/path/to/android-ndk-r26d
+export ANDROID_NDK_HOME=/path/to/android-ndk-r27
 bash scripts/build-android.sh
 ```
 
 On Windows PowerShell:
 
 ```powershell
-$env:ANDROID_NDK_HOME = "D:\Android\Sdk\ndk\26.3.11579264"
+$env:ANDROID_NDK_HOME = "D:\Android\Sdk\ndk\27.0.12077973"
 .\scripts\build-android.ps1 -Release
 ```
 

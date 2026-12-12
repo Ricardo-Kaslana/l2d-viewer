@@ -107,7 +107,7 @@ Commit generated diffs with API changes. `ci.yml` checks for drift.
 
 ## Build and release
 
-- Rust 1.97.1, Flutter 3.35.5, Dart 3.9.2, JDK 17, NDK r26d.
+- Rust 1.97.1, Flutter 3.35.5, Dart 3.9.2, JDK 17, NDK r27 (`27.0.12077973`).
 - Android cross-compilation is driven by `scripts/build-android.sh` or
   `scripts/build-android.ps1`; both stage the `.so` with
   `app/tool/stage_android_libs.dart`.

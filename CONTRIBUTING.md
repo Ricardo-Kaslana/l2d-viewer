@@ -38,7 +38,7 @@ The tested versions are pinned in the repository:
 
 - Rust `1.97.1` (`rust-toolchain.toml`)
 - Flutter `3.35.5` / Dart `3.9.2`
-- JDK 17 and Android NDK `r26d` for Android builds
+- JDK 17 and Android NDK `r27` (`27.0.12077973`) for Android builds
 - Visual Studio with the Desktop C++ workload for Windows builds
 
 ## Checks

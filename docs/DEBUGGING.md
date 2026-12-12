@@ -9,7 +9,7 @@ cover.
 - Rust `1.97.1` (`rust-toolchain.toml`)
 - Flutter `3.35.5` / Dart `3.9.2`
 - JDK 17
-- Android NDK `r26d` (`26.3.11579264`), arm64-v8a
+- Android NDK `r27` (`27.0.12077973`), arm64-v8a
 - Visual Studio with Desktop C++ for Windows
 
 Run `rustup show` and `flutter --version` if a build behaves differently from
@@ -54,6 +54,23 @@ flutter run -d windows
 
 Tests that require a model or GPU are not run by default. A passing
 `flutter test` is UI/state coverage, not a rendering check.
+
+### `pub get --enforce-lockfile` fails behind a pub mirror
+
+`pubspec.lock` records pub.dev as every package's host, and
+`--enforce-lockfile` compares that host with what the resolver would pick. When
+`PUB_HOSTED_URL` points at a mirror (for example
+`https://mirrors.cloud.tencent.com/dart-pub`), pub resolves the whole set from
+the mirror and the command fails with `Would change N dependencies` even though
+no version changed. Keep the variable only for downloading the Flutter SDK and
+clear it for package resolution and builds; the lockfile then matches and stays
+untouched:
+
+```powershell
+Remove-Item Env:PUB_HOSTED_URL
+flutter pub get --enforce-lockfile
+flutter build windows --release
+```
 
 ## Windows build pitfalls
 
@@ -104,7 +121,7 @@ composition timing and the model flickers, check the copy ordering and the
 Set `ANDROID_NDK_HOME` and build:
 
 ```bash
-export ANDROID_NDK_HOME=/path/to/android-ndk-r26d
+export ANDROID_NDK_HOME=/path/to/android-ndk-r27
 bash scripts/build-android.sh
 ```
 

@@ -178,6 +178,12 @@ The project intends to use semantic versioning for tagged releases.
 - Tagged releases are now published automatically once the Android and Windows
   builds succeed, and the README documents where to download and verify the
   installers.
+- Android builds now pin NDK `r27` (`27.0.12077973`) instead of `r26d`, for both
+  Gradle and the `libmocari_host.so` cross-compile. The bundled plugins
+  (`file_picker`, `path_provider_android`, `permission_handler_android`,
+  `flutter_plugin_android_lifecycle`) declare r27, so every Gradle build warned
+  that the project used an older NDK. CI's `setup-ndk` and the documented
+  `ANDROID_NDK_HOME` examples moved with it.
 
 ## [0.2.1] - 2026-11-02
 

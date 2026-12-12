@@ -20,7 +20,7 @@ android {
     namespace = "io.github.dev.live2dviewer"
     compileSdk = flutter.compileSdkVersion
     // Prefer the NDK selected by the local/CI build script. Fall back to
-    // the pinned r26d version installed under the Android SDK.
+    // the pinned r27 version installed under the Android SDK.
     val ndkHome = System.getenv("ANDROID_NDK_HOME")
     if (!ndkHome.isNullOrBlank()) {
         val ndkProperties = Properties()
@@ -31,7 +31,7 @@ android {
         ndkPath = ndkHome
         ndkProperties.getProperty("Pkg.Revision")?.let { ndkVersion = it }
     } else {
-        ndkVersion = "26.3.11579264"
+        ndkVersion = "27.0.12077973"
     }
 
     externalNativeBuild {
