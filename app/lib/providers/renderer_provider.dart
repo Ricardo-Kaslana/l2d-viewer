@@ -62,6 +62,7 @@ class RendererState {
     this.parameters = const [],
     this.parametersLoaded = false,
     this.parametersError,
+    this.parametersResetting = false,
     this.modelRepeatOverride,
   });
 
@@ -102,6 +103,11 @@ class RendererState {
   /// so the panel shows a retry instead of the renderer error banner.
   final String? parametersError;
 
+  /// True while "reset all" is clearing the runtime and refreshing the
+  /// snapshot. The panel disables its controls for that window so a drag is
+  /// not shown as applied while the provider drops it.
+  final bool parametersResetting;
+
   /// Model-wide repeat override applied from the parameter panel.
   ///
   /// `null` means the model's authored flags; `true` wraps out-of-range
@@ -127,6 +133,7 @@ class RendererState {
     bool? parametersLoaded,
     String? parametersError,
     bool clearParametersError = false,
+    bool? parametersResetting,
     bool? modelRepeatOverride,
     bool clearModelRepeatOverride = false,
   }) {
@@ -147,6 +154,7 @@ class RendererState {
       parametersError: clearParametersError
           ? null
           : (parametersError ?? this.parametersError),
+      parametersResetting: parametersResetting ?? this.parametersResetting,
       modelRepeatOverride: clearModelRepeatOverride
           ? null
           : (modelRepeatOverride ?? this.modelRepeatOverride),
@@ -1159,11 +1167,17 @@ class RendererNotifier extends StateNotifier<RendererState> {
   }
 
   /// Override one parameter's repeat flag (`null` restores the model's).
-  Future<void> setParameterRepeat(int index, bool? repeat) async {
+  ///
+  /// Returns whether the runtime accepted the change, so the panel can revert
+  /// its optimistic menu choice instead of claiming a mode the runtime
+  /// rejected.
+  Future<bool> setParameterRepeat(int index, bool? repeat) async {
     try {
       await _api.setParameterRepeat(index, repeat);
+      return true;
     } catch (e) {
       debugLog('[renderer] setParameterRepeat failed: $e');
+      return false;
     }
   }
 
@@ -1188,7 +1202,9 @@ class RendererNotifier extends StateNotifier<RendererState> {
   /// values again.
   Future<void> resetParameterSettings() async {
     if (_parameterResetting) return;
+    if (!mounted) return;
     _parameterResetting = true;
+    state = state.copyWith(parametersResetting: true);
     _pendingParameterOverrides.clear();
     _pendingParameterClears.clear();
     try {
@@ -1202,6 +1218,7 @@ class RendererNotifier extends StateNotifier<RendererState> {
       debugLog('[renderer] resetParameterSettings failed: $e');
     } finally {
       _parameterResetting = false;
+      if (mounted) state = state.copyWith(parametersResetting: false);
     }
     await loadParameters();
   }

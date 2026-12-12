@@ -67,8 +67,11 @@ model through Mocari's override hook, not by writing parameter values:
   keeps blinking, breathing, and following the pointer, and why physics still
   sees the pinned value as input.
 - Repeat flags follow the precedence Mocari defines: a per-parameter override
-  beats the model-wide override, which beats the flag the model authored.
-  "Reset all" clears all three layers in one call.
+  beats the model-wide override, which beats the flag the model authored. The
+  row menu sets Wrap or Clamp, or returns the parameter to inherit (the
+  model-wide override, then the authored flag); "Reset all" clears all three
+  layers in one call and disables the panel rows until the runtime acknowledges
+  the clear.
 
 Slider writes are coalesced per parameter in `RendererNotifier`; releases are
 serialized after pending writes so the last drag cannot stick as a pin. A batch

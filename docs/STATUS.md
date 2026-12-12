@@ -1,6 +1,6 @@
 # Project Status
 
-- **Snapshot:** 2026-12-11, version 0.2.1+5
+- **Snapshot:** 2026-12-12, version 0.2.1+5
 - **Basis:** current source tree and tests. Historical plans are not treated as
   evidence of completion.
 - **Stage:** MVP with working Windows and Android rendering and a
@@ -15,11 +15,11 @@
 | Rust model runtime | Working | Cubism-compatible parsing, motions, physics, clipping masks, and pose handling use the vendored Mocari 0.4.2 patch set (six patches). The asset-gated gate ran on 2026-12-11 against a 248-model library: eight ignored host tests pass and every model loads. The upgrade itself was verified model-less, and manual GPU/Android checks remain pending. |
 | Render pipeline | Working | Mask pass runs before the model; offscreen layers composite inside Mocari's `WgpuModelRenderer`; one copy into the shared texture preserves the ANGLE sampling invariant. |
 | Zoom / pan / reset | Working | Viewer gestures and `render_poc` share fit/gesture math. Wheel zoom, drag pan, reset, keyboard shortcuts. |
-| Pointer-driven gaze | Working | Hovering or dragging on the render surface aims the head and eyes through `LookAt::set_target`, eased and clamped to Mocari's look-at space (`[-1, 1]`, mapped by the default binding to ±30° head angles and ±1 eye-ball offsets). Coordinates are normalized against the surface, so resize, zoom, and pan do not skew the target; leaving the surface recentres it, and touch keeps the last gaze after release. |
+| Pointer-driven gaze | Working | Hovering or dragging on the render surface aims the head and eyes through `LookAt::set_target`, eased and clamped to Mocari's look-at space (`[-1, 1]`, mapped by the default binding to ±30° head angles and ±1 eye-ball offsets). Coordinates are normalized against the surface, so resize, zoom, and pan do not skew the target; leaving the surface or losing focus recentres it, and touch keeps the last gaze after release. |
 | Viewer shortcuts | Working (desktop) | Reset, zoom, arrow pan, tap, motion groups 1-9, FPS, no-UI, fullscreen, and an F1 help dialog. Hardware keyboards on Android are not a tested target. |
 | Motion selection | Working | Motion groups are exposed through FRB; the Viewer lists and triggers groups. Playback uses Mocari's `MotionManager` (priority + crossfade) and the idle group resumes after a triggered motion finishes. |
 | Idle animation | Working | Mocari's `ModelAnimator` runs eye-blink, breathing, look-at, and physics every frame. Expressions are parsed by the crate and the animator can play them, but the Viewer starts none (no expression UI); lip sync has no audio input yet. |
-| Parameter panel | Working (visual confirmation pending) | The control sheet lists every parameter with its model range, current value, and effective repeat flag. Sliders pin a parameter through Mocari's override hook, which survives the animator's per-frame reset (overrides apply after the controllers and before physics). Pins, repeat overrides, and the model-wide repeat mode are released by "reset all". The override round trip runs against a licensed model in the ignored suite; confirming the visual result under blink, gaze, and physics is still manual. |
+| Parameter panel | Working (visual confirmation pending) | The control sheet lists every parameter with its model range, current value, and effective repeat flag. Sliders pin a parameter through Mocari's override hook, which survives the animator's per-frame reset (overrides apply after the controllers and before physics). The row menu sets a per-parameter repeat override or returns it to the model default; pins, repeat overrides, and the model-wide repeat mode are released by "reset all", and rows are disabled while that clear is in flight. The override round trip runs against a licensed model in the ignored suite; confirming the visual result under blink, gaze, and physics is still manual. |
 | Model compatibility | Working (local corpus) | 248 of 248 models in a local model library load and render offscreen frames (`cargo run -p mocari_host --release --example sweep_models`, 2026-12-11). The single gap, a degenerate glue entry, is fixed by vendored patch `0006`. Other libraries and paid samples are untested. |
 | Local real-model testing | Working | Ignored tests resolve a licensed model from a git-ignored `test-models.json` (`directory`, optional `model`/`stress`) or from `L2D_TEST_MODEL` / `L2D_STRESS_MODELS`. `--example test_models` prints the resolved paths and `--example sweep_models` checks a whole library. |
 | Motion import | Working | User-supplied `*.motion3.json` files are validated (v3, size/curve limits), copied into the app-private motion library, persisted across restarts, and hot-merged into the loaded model without rebuilding GPU resources. Imported groups can be renamed/deleted. |
@@ -67,6 +67,9 @@ cargo run -p mocari_host --release --example sweep_models
   device coverage stays manual.
 - The parameter panel and the pointer-driven gaze still need a human visual
   pass in the app (pins under blink, gaze, and physics; gaze feel).
+- Pointer gaze is normalized against the render surface, matching Mocari's
+  example, not the fitted model rectangle: when zoomed in, the model edge
+  saturates before the surface edge. Revisit if that aiming model feels wrong.
 - Vendored patch `0006` was verified by an offscreen corpus sweep, not in the
   Windows viewer or on Android; record both before a release tag.
 - Vendored patches `0005` and `0006` are still `local-only`; open upstream

@@ -98,6 +98,14 @@ class _GatedWriteApi extends _RecordingParameterApi {
   }
 }
 
+/// Rejects every repeat override so the panel's revert path can be tested.
+class _FailingRepeatApi extends _RecordingParameterApi {
+  @override
+  Future<void> setParameterRepeat(int index, bool? repeat) async {
+    throw StateError('repeat rejected');
+  }
+}
+
 ProviderContainer _container(StubRendererApi api) {
   final container = ProviderContainer(
     overrides: [
@@ -378,5 +386,31 @@ void main() {
       before.currentModelPath,
       reason: 'controls must keep addressing the model that is on screen',
     );
+  });
+
+  test(
+    'a rejected repeat write reports failure so the panel can revert',
+    () async {
+      final container = _container(_FailingRepeatApi());
+      final notifier = container.read(rendererProvider.notifier);
+      await notifier.loadModel('/models/test.model3.json');
+
+      expect(await notifier.setParameterRepeat(0, true), isFalse);
+    },
+  );
+
+  test('reset all marks the panel busy until the clear returns', () async {
+    final api = _GatedResetApi();
+    final container = _container(api);
+    final notifier = container.read(rendererProvider.notifier);
+    await notifier.loadModel('/models/test.model3.json');
+
+    final reset = notifier.resetParameterSettings();
+    await _drain();
+    expect(container.read(rendererProvider).parametersResetting, isTrue);
+
+    api.clearGate.complete();
+    await reset;
+    expect(container.read(rendererProvider).parametersResetting, isFalse);
   });
 }

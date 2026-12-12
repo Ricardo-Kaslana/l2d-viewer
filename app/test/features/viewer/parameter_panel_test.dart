@@ -160,27 +160,37 @@ void main() {
     expect(button.onPressed, isNull);
   });
 
-  testWidgets('the repeat button flips the effective flag', (tester) async {
-    final calls = <(ParameterSnapshot, bool)>[];
+  testWidgets('the repeat menu can override and restore the authored flag', (
+    tester,
+  ) async {
+    final calls = <(ParameterSnapshot, bool?)>[];
     await tester.pumpWidget(
       _host(
         ParameterPanel(
           parameters: [parameterSnapshot()],
-          onRepeatChanged: (parameter, repeat) =>
-              calls.add((parameter, repeat)),
+          onRepeatChanged: (parameter, repeat) async {
+            calls.add((parameter, repeat));
+            return true;
+          },
         ),
       ),
     );
 
-    // The model authored `repeat = false`, so the row offers a wrap toggle.
-    await tester.tap(find.byTooltip('Out-of-range values clamp (tap to wrap)'));
-    await tester.pump();
+    // The model authored `repeat = false`, so the row shows Clamp.
+    await tester.tap(find.byTooltip('Repeat: Clamp'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('repeat-menu-wrap')));
+    await tester.pumpAndSettle();
 
     expect(calls.single.$2, isTrue);
-    expect(
-      find.byTooltip('Out-of-range values wrap (tap to clamp)'),
-      findsOneWidget,
-    );
+    expect(find.byTooltip('Repeat: Wrap'), findsOneWidget);
+
+    // The menu can also drop the override entirely, not only flip it.
+    await tester.tap(find.byTooltip('Repeat: Wrap'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('repeat-menu-model')));
+    await tester.pumpAndSettle();
+    expect(calls.last.$2, isNull);
   });
 
   testWidgets('the model-wide repeat chips drive the override', (tester) async {

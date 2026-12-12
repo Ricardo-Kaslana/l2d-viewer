@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import '../../src/rust/render/parameters.dart';
 import 'parameter_controls.dart';
 
+/// Per-parameter repeat state shown in the row menu.
+enum _RepeatChoice { model, wrap, clamp }
+
 /// Manual parameter controls for the loaded model.
 ///
 /// A pin set here survives the animator's per-frame reset to model defaults:
@@ -21,6 +24,7 @@ class ParameterPanel extends StatefulWidget {
     this.modelRepeatOverride,
     this.loading = false,
     this.error,
+    this.busy = false,
     this.onOverrideChanged,
     this.onOverrideCleared,
     this.onRepeatChanged,
@@ -39,6 +43,13 @@ class ParameterPanel extends StatefulWidget {
   /// Whether a snapshot is being fetched (first open, or after a reset).
   final bool loading;
 
+  /// Whether a parameter operation (currently "reset all") is in flight.
+  ///
+  /// The rows are disabled for that window: the provider drops slider samples
+  /// while it clears the runtime, so accepting input would show an edit that
+  /// never reaches the model.
+  final bool busy;
+
   /// Why the last snapshot fetch failed, or `null` when it succeeded.
   ///
   /// Shown instead of an endless spinner: the model keeps rendering, so the
@@ -52,8 +63,11 @@ class ParameterPanel extends StatefulWidget {
   /// Release one parameter's pin.
   final void Function(ParameterSnapshot parameter)? onOverrideCleared;
 
-  /// Override one parameter's repeat flag.
-  final void Function(ParameterSnapshot parameter, bool repeat)?
+  /// Override one parameter's repeat flag (`null` restores the model's).
+  ///
+  /// Returns whether the runtime accepted it; `false` reverts the menu choice
+  /// so the row never claims a mode the runtime rejected.
+  final Future<bool> Function(ParameterSnapshot parameter, bool? repeat)?
   onRepeatChanged;
 
   /// Override the repeat flag for every parameter (`null` restores the
@@ -89,8 +103,9 @@ class _ParameterPanelState extends State<ParameterPanel>
   /// though the snapshot still carries the old override.
   final Set<int> _localClears = {};
 
-  /// Repeat flags toggled in this session (`index -> effective flag`).
-  final Map<int, bool> _localRepeats = {};
+  /// Repeat modes chosen in this session (`index -> override`). An absent index
+  /// follows the model-wide override and then the authored flag.
+  final Map<int, _RepeatChoice> _localRepeats = {};
 
   @override
   void didUpdateWidget(ParameterPanel oldWidget) {
@@ -116,12 +131,30 @@ class _ParameterPanelState extends State<ParameterPanel>
         parameterIsPinned(parameter);
   }
 
+  /// Repeat mode the row currently shows.
+  _RepeatChoice _repeatChoiceFor(ParameterSnapshot parameter) {
+    return _localRepeats[parameter.index] ??
+        (_effectiveRepeat(parameter)
+            ? _RepeatChoice.wrap
+            : _RepeatChoice.clamp);
+  }
+
+  /// Name shown in the row's repeat menu and tooltip.
+  String _repeatChoiceLabel(_RepeatChoice choice) => switch (choice) {
+    _RepeatChoice.model => 'Inherit',
+    _RepeatChoice.wrap => 'Wrap',
+    _RepeatChoice.clamp => 'Clamp',
+  };
+
   /// Effective repeat flag: a per-parameter override wins over the model-wide
   /// one, which wins over the flag the model authored.
   bool _effectiveRepeat(ParameterSnapshot parameter) {
-    final local = _localRepeats[parameter.index];
-    if (local != null) return local;
-    return widget.modelRepeatOverride ?? parameter.repeat;
+    return switch (_localRepeats[parameter.index]) {
+      _RepeatChoice.wrap => true,
+      _RepeatChoice.clamp => false,
+      _RepeatChoice.model ||
+      null => widget.modelRepeatOverride ?? parameter.repeat,
+    };
   }
 
   /// Slider position: the value the user dragged to, else the pending pin,
@@ -160,10 +193,31 @@ class _ParameterPanelState extends State<ParameterPanel>
     widget.onOverrideCleared?.call(parameter);
   }
 
-  void _handleRepeat(ParameterSnapshot parameter) {
-    final next = !_effectiveRepeat(parameter);
-    setState(() => _localRepeats[parameter.index] = next);
-    widget.onRepeatChanged?.call(parameter, next);
+  Future<void> _handleRepeatChoice(
+    ParameterSnapshot parameter,
+    _RepeatChoice choice,
+  ) async {
+    if (widget.busy) return;
+    final previous = _localRepeats[parameter.index];
+    setState(() {
+      _localRepeats[parameter.index] = choice;
+    });
+    final repeat = switch (choice) {
+      _RepeatChoice.model => null,
+      _RepeatChoice.wrap => true,
+      _RepeatChoice.clamp => false,
+    };
+    final accepted =
+        await widget.onRepeatChanged?.call(parameter, repeat) ?? true;
+    if (!accepted && mounted) {
+      setState(() {
+        if (previous == null) {
+          _localRepeats.remove(parameter.index);
+        } else {
+          _localRepeats[parameter.index] = previous;
+        }
+      });
+    }
   }
 
   @override
@@ -227,7 +281,7 @@ class _ParameterPanelState extends State<ParameterPanel>
                 ),
               ),
               TextButton(
-                onPressed: widget.onResetAll,
+                onPressed: widget.busy ? null : widget.onResetAll,
                 style: TextButton.styleFrom(
                   visualDensity: VisualDensity.compact,
                 ),
@@ -274,7 +328,9 @@ class _ParameterPanelState extends State<ParameterPanel>
       selected: widget.modelRepeatOverride == value,
       showCheckmark: false,
       visualDensity: VisualDensity.compact,
-      onSelected: (_) => widget.onModelRepeatChanged?.call(value),
+      onSelected: widget.busy
+          ? null
+          : (_) => widget.onModelRepeatChanged?.call(value),
     );
   }
 
@@ -348,15 +404,21 @@ class _ParameterPanelState extends State<ParameterPanel>
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                formatParameterValue(
-                  _displayValue(parameter),
-                  minimum: parameter.minimum,
-                  maximum: parameter.maximum,
-                ),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                  fontWeight: pinned ? FontWeight.w600 : FontWeight.w400,
+              Tooltip(
+                message:
+                    'Default ${formatParameterValue(parameter.defaultValue, minimum: parameter.minimum, maximum: parameter.maximum)}'
+                    ' · range ${formatParameterValue(parameter.minimum, minimum: parameter.minimum, maximum: parameter.maximum)}'
+                    '..${formatParameterValue(parameter.maximum, minimum: parameter.minimum, maximum: parameter.maximum)}',
+                child: Text(
+                  formatParameterValue(
+                    _displayValue(parameter),
+                    minimum: parameter.minimum,
+                    maximum: parameter.maximum,
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    fontWeight: pinned ? FontWeight.w600 : FontWeight.w400,
+                  ),
                 ),
               ),
               SizedBox(
@@ -370,25 +432,37 @@ class _ParameterPanelState extends State<ParameterPanel>
                     pinned ? Icons.push_pin : Icons.push_pin_outlined,
                     color: pinned ? theme.colorScheme.primary : null,
                   ),
-                  onPressed: pinned ? () => _handleClear(parameter) : null,
+                  onPressed: pinned && !widget.busy
+                      ? () => _handleClear(parameter)
+                      : null,
                 ),
               ),
               SizedBox(
                 width: 32,
                 height: 32,
-                child: IconButton(
+                child: PopupMenuButton<_RepeatChoice>(
+                  enabled: !widget.busy,
                   padding: EdgeInsets.zero,
                   iconSize: 16,
-                  tooltip: repeat
-                      ? 'Out-of-range values wrap (tap to clamp)'
-                      : 'Out-of-range values clamp (tap to wrap)',
+                  tooltip:
+                      'Repeat: ${_repeatChoiceLabel(_repeatChoiceFor(parameter))}',
                   icon: Icon(
                     Icons.repeat,
                     color: repeat
                         ? theme.colorScheme.primary
                         : theme.disabledColor,
                   ),
-                  onPressed: () => _handleRepeat(parameter),
+                  onSelected: (choice) =>
+                      _handleRepeatChoice(parameter, choice),
+                  itemBuilder: (context) => [
+                    for (final choice in _RepeatChoice.values)
+                      CheckedPopupMenuItem(
+                        key: ValueKey('repeat-menu-${choice.name}'),
+                        value: choice,
+                        checked: _repeatChoiceFor(parameter) == choice,
+                        child: Text(_repeatChoiceLabel(choice)),
+                      ),
+                  ],
                 ),
               ),
             ],
@@ -402,7 +476,7 @@ class _ParameterPanelState extends State<ParameterPanel>
             child: Slider(
               value: _sliderValue(parameter),
               activeColor: pinned ? theme.colorScheme.primary : null,
-              onChanged: adjustable
+              onChanged: adjustable && !widget.busy
                   ? (value) => _handleSlider(parameter, value)
                   : null,
             ),

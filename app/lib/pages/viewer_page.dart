@@ -255,14 +255,16 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!Platform.isAndroid) return;
     final notifier = ref.read(rendererProvider.notifier);
     switch (state) {
       case AppLifecycleState.paused:
       case AppLifecycleState.inactive:
-        notifier.detachAndroidSurface();
+        // Losing focus (or backgrounding) must not leave the eyes aimed at a
+        // stale pointer position; on Android the surface also goes away.
+        unawaited(notifier.clearLookAt());
+        if (Platform.isAndroid) notifier.detachAndroidSurface();
       case AppLifecycleState.resumed:
-        notifier.reattachAndroidSurface();
+        if (Platform.isAndroid) notifier.reattachAndroidSurface();
       default:
         break;
     }
@@ -1706,6 +1708,7 @@ void _showControlSheet(
                                   current.isModelLoaded &&
                                   !current.parametersLoaded,
                               error: current.parametersError,
+                              busy: current.parametersResetting,
                               modelRepeatOverride: current.modelRepeatOverride,
                               onOverrideChanged: (parameter, normalized) =>
                                   tabRef
@@ -1717,14 +1720,9 @@ void _showControlSheet(
                               onOverrideCleared: (parameter) => tabRef
                                   .read(rendererProvider.notifier)
                                   .clearParameterOverride(parameter.index),
-                              onRepeatChanged: (parameter, repeat) => unawaited(
-                                tabRef
-                                    .read(rendererProvider.notifier)
-                                    .setParameterRepeat(
-                                      parameter.index,
-                                      repeat,
-                                    ),
-                              ),
+                              onRepeatChanged: (parameter, repeat) => tabRef
+                                  .read(rendererProvider.notifier)
+                                  .setParameterRepeat(parameter.index, repeat),
                               onModelRepeatChanged: (repeat) => unawaited(
                                 tabRef
                                     .read(rendererProvider.notifier)

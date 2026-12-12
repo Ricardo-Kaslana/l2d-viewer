@@ -40,11 +40,11 @@ The project intends to use semantic versioning for tagged releases.
   the vendored crate's tests can use the same configuration.
 - The Viewer gained a parameter panel. The Motions sheet now has a
   **Parameters** tab (and the desktop overlay a **Parameters** button) listing
-  every model parameter with a slider, its native range/value, and its
-  repeat flag. Sliders pin a parameter to a manual value that survives the
-  animator's per-frame reset; pins can be released per parameter or all at
-  once. A model-wide **Model / Wrap / Clamp** selector overrides the repeat
-  flags the model authored.
+  every model parameter with a slider, its native range/value, its repeat flag,
+  and a per-parameter **Inherit / Wrap / Clamp** menu. Sliders pin a parameter
+  to a manual value that survives the animator's per-frame reset; pins can be
+  released per parameter or all at once. A model-wide **Model / Wrap / Clamp**
+  selector overrides the repeat flags the model authored.
 - `cargo run -p mocari_host --release --example sweep_models` now checks a whole
   model library: it loads every model under the configured `directory`, renders
   frames, prints each model's motion/parameter counts and load time, lists
@@ -86,6 +86,13 @@ The project intends to use semantic versioning for tagged releases.
   import, rename, and delete actions stop when the viewer page has been
   disposed — for example after the wide window is resized below the narrow
   breakpoint while the sheet is open.
+- The per-parameter repeat control is now a menu — Inherit, Wrap, Clamp — so a
+  parameter touched in the panel can return to the flag its model authored. A
+  rejected write reverts the menu instead of leaving the row claiming a mode
+  the runtime never took, and the panel rows are disabled while "reset all"
+  clears the runtime so a drag cannot look applied and then snap back.
+- The gaze recentres when the app loses focus or is backgrounded instead of
+  holding the last pointer target.
 - `sweep_models` now reports why no models could be resolved and exits `2`
   instead of dying silently with status 101 when the test-model config is
   missing, unreadable, or points at a folder without models. When the config
