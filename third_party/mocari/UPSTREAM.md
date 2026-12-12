@@ -51,14 +51,15 @@ crate because upstream ships a few CRLF files.
 
 | Patch | Scope | Tests | Upstream |
 | --- | --- | --- | --- |
-| `0001-asset-gated-test-fixtures` | `test_support.rs`, four test modules | vendor lib tests (9 passed, 7 ignored) | local-only (test hygiene) |
+| `0001-asset-gated-test-fixtures` | `test_support.rs`, four test modules | vendor lib tests (9 passed, 8 ignored) | local-only (test hygiene) |
 | `0002-build-metadata` | `Cargo.toml` (`[workspace]` + hand manifest) | `cargo check --lib` | local-only (packaging) |
 | `0003-negative-mask-placeholders` | `moc3/drawable.rs`, `tests/moc3_art_meshes.rs` | `drops_negative_mask_indices_from_drawable_mesh`, `drops_all_negative_masks_leaving_drawable_unmasked` | local-only |
 | `0004-texture-mip-chain` | `render/wgpu/{texture,pipeline}.rs` | `texture::tests` (four unit tests, `--features wgpu`) | local-only (quality) |
 | `0005-out-of-range-tolerance` | `core/keyforms.rs`, `moc3/{keyform_bindings,parts}.rs`, `runtime.rs` | four `keyform_bindings::tests`, `parts::out_of_range_part_hides_its_drawables` | local-only; upstream-PR candidate |
 | `0006-degenerate-glue-entries` | `moc3/glues.rs` | `glues::tests::degenerate_self_glue_entries_are_skipped` | local-only (reference-runtime parity) |
-| `0007-motion-fade-saved-pose` | `animation.rs`, `motion.rs` | `animation::tests::a_looping_fade_blends_from_the_saved_pose_not_the_model_default` (asset-gated) | upstream-PR candidate |
+| `0007-motion-fade-saved-pose` | `animation.rs`, `motion.rs` | `animation::tests::a_looping_fade_blends_from_the_saved_pose_not_the_model_default`, `animation::tests::a_motion_change_keeps_channels_the_new_motion_does_not_drive` (asset-gated) | upstream-PR candidate |
 | `0008-batched-vertex-uploads` | `render/wgpu/{buffers,draw}.rs`, `tests/wgpu_renderer.rs` | `buffers::tests::vertex_spans_are_contiguous_and_upload_aligned`, `buffers::tests::stage_vertex_update_reports_only_changed_bytes` | local-only (performance; upstream-issue candidate) |
+| `0009-motion-meta-fade-times` | `json/motion3.rs`, `tests/motion3.rs` | `motion_fades_are_read_from_the_metadata_the_artist_authors` | upstream-PR candidate |
 
 Every patch is independently applicable and keeps `cargo check --lib` green;
 no bundling exception is in force. The fixture patch is first so later stages
@@ -141,15 +142,46 @@ playback defect that was not present before 0.4.2 began applying fades.
 
 `0007` mirrors the reference runtime's `SaveParameters`/`LoadParameters` pair:
 the animator keeps the parameter values, part opacities, and model opacity the
-previous frame's motions produced, restores just the columns an active motion
-drives after the reset, and saves again right after `motions.apply`. The
-procedural controllers and physics still start from the defaults, so they
-cannot accumulate across frames. `MotionManager::part_opacity_indices` bounds
-the restore to the parts the active motions actually drive.
+previous frame's motions produced, restores them after the reset, and saves
+again right after `motions.apply`. Parameters come back wholesale, so a channel
+the current motions leave alone keeps what the previous motion wrote instead of
+snapping to the model default — the same reset used to pop a limb or the head
+whenever a motion change moved to a file that animates fewer parameters. Part
+opacities come back only for the parts an active motion drives
+(`MotionManager::part_opacity_indices`), because pose groups own the rest and
+re-evaluate them later in the update. The procedural controllers and physics
+still start from the saved pose rather than from their own previous output, so
+they cannot accumulate across frames.
 
 Evidence: with the patch the same parameter stays continuous across the loop
 boundary (-3.465 -> -3.465), and the part-opacity test holds inside 0.25..0.25
-over two loop boundaries. Without it the same test ranges 0.25..1.0.
+over two loop boundaries. Without it the same test ranges 0.25..1.0. For the
+motion-change case a synthetic pair of motions, one driving only the first
+parameter and the next only the second, keeps the first at its driven value with
+the patch and reads the model default without it.
+
+### Motion fade times follow the file metadata
+
+`Motion3` resolved its fade times from a top-level `FadeInTime`/`FadeOutTime`
+pair, but `motion3.json` v3 declares both inside `Meta`, so the top-level fields
+were always absent and every motion fell back to the one-second default. Every
+motion in a local 248-model corpus (6335 files) declares `0.0` for both, an
+instant cut, so the viewer was blending motions the artist wrote as hard cuts —
+and with a one-second crossfade the pose passes through values no motion keys.
+
+The visible effect is a disappearing limb on models whose idle motions swap arm
+variants through a parameter. On `feiteliedadi_4`, switching `idle2` (where
+`ParamHandRREDisplay` holds 0.5) to `idle20` (0.0) hides the "redundant arm"
+drawables at 0.5 and shows a different set at 0.0; the crossfade walked the
+parameter through the interval where both sets are hidden, so the arm vanished
+for 52 frames (0.87 s) and came back when the fade ended, in both directions.
+Interrupting a motion lingered for a second for the same reason.
+
+`0009` reads the fade pair from `Meta` (through `MotionMeta::fade_in_time` and
+`MotionMeta::fade_out_time`), keeps the top-level pair as the fallback for older
+files, and keeps the one-second default only for files that declare neither.
+The same switch now swaps the arm at the switch frame: the hidden frame count
+for the incoming variant drops from 52 to 0 at 60 fps.
 
 ### Batched vertex uploads
 
@@ -226,18 +258,18 @@ assets to be placed in the gitignored `third_party/mocari/assets/` directory.
 - **Result.** Six patches became five: two retired
   (`0004-renderer-buffer-uploads`, `0006-incremental-mesh-update`), one shrank
   to the tolerance and part-cascade delta (`0005`), and the mip chain survived
-  as the new `0004`. Local delta is 903 inserted and 202 deleted lines across
-  18 files, measured 2026-12-12 against the extracted crate over `src/`,
+  as the new `0004`. Local delta is 1085 inserted and 210 deleted lines across
+  20 files, measured 2026-12-12 against the extracted crate over `src/`,
   `tests/`, `examples/`, and `Cargo.toml` — 595/145 across 13 files before
-  `0007` and `0008` — down from 1688 inserted lines at 0.4.0.
+  `0007`, `0008`, and `0009` — down from 1688 inserted lines at 0.4.0.
 - **After the port.** `0006-degenerate-glue-entries` was added on 2026-12-11
-  from a corpus sweep finding, then `0007` (motion fades) and `0008` (batched
-  uploads) on 2026-12-12 from a playback and frame-rate report, so the tree
-  carries eight patches; the table above is the current list, this record is
-  history.
+  from a corpus sweep finding, then `0007` (motion fades), `0008` (batched
+  uploads), and `0009` (motion fade metadata) on 2026-12-12 from a playback and
+  frame-rate report, so the tree carries nine patches; the table above is the
+  current list, this record is history.
 - **Gates.** `bash scripts/vendor-mocari.sh --verify`,
   `cargo test --manifest-path third_party/mocari/Cargo.toml --lib` (9 passed,
-  7 ignored; 15 passed, 7 ignored with `--features wgpu`), the manifest guard,
+  8 ignored; 15 passed, 8 ignored with `--features wgpu`), the manifest guard,
   `cargo test --workspace`, `cargo fmt --all`, and
   `cargo clippy --workspace --all-targets -- -D warnings` are green.
 - **Not run here.** No licensed model was available, so the asset-gated

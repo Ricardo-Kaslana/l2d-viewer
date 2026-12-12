@@ -81,7 +81,7 @@ Rules are numbered so reviews and postmortems can cite them.
 | **S2** | Same as S1, with every local patch having an upstream issue or PR, and ≤ 2 remaining | Low | long-term |
 | **S3** | Dedicated fork with allocated maintenance budget | Highest, explicit decision | escape hatch |
 
-The project is at **S1**: eight patches on the 0.4.2 baseline, replay verified
+The project is at **S1**: nine patches on the 0.4.2 baseline, replay verified
 byte for byte against the constructed tree. Section 17 records the migration,
 the 0.4.2 upgrade, and the remaining gaps.
 
@@ -387,10 +387,10 @@ is how a fork rots.
 **S0 → S1 completed 2026-12-11.**
 **0.4.0 → 0.4.2 upgrade completed 2026-12-11.**
 
-- Eight patches under `third_party/mocari/patches/`, ordered by `series`, on the
+- Nine patches under `third_party/mocari/patches/`, ordered by `series`, on the
   0.4.2 baseline. `0006` (degenerate glue entries) came from a corpus sweep on
-  2026-12-11, and `0007` (motion fades) plus `0008` (batched vertex uploads) on
-  2026-12-12, after the port below.
+  2026-12-11, and `0007` (motion fades), `0008` (batched vertex uploads), and
+  `0009` (motion fade metadata) on 2026-12-12, after the port below.
 - `scripts/vendor-mocari.sh` and `.ps1` rebuild the tree and support
   `--verify`; the pinned `mocari-0.4.2.crate` is committed under `upstream/`
   so replay is hermetic. The bash loop keeps a final series entry that lacks a
@@ -400,19 +400,21 @@ is how a fork rots.
   tree byte for byte (78 files compared), and every stage keeps
   `cargo check --lib` green. The reconstructed tree passes
   `cargo test --manifest-path third_party/mocari/Cargo.toml --lib`
-  (9 passed, 7 ignored), and `--features wgpu` adds the four texture tests and
-  two buffer tests (15 passed, 7 ignored).
+  (9 passed, 8 ignored), and `--features wgpu` adds the four texture tests and
+  two buffer tests (15 passed, 8 ignored).
 - The 0.4.2 port dropped `0004-renderer-buffer-uploads` (except its mip chain,
   now patch `0004`) and `0006-incremental-mesh-update`, and shrank the old
   `0005-mesh-slot-evaluation` to the tolerance and part-cascade delta. The host
   adopted Mocari's `WgpuModelRenderer` for offscreen compositing instead of
   carrying a vendor counter-patch. Local delta fell from 1688 inserted lines at
-  0.4.0 to 903 inserted and 202 deleted across 18 files now (same measurement:
+  0.4.0 to 1085 inserted and 210 deleted across 20 files now (same measurement:
   `src/`, `tests/`, `examples/`, `Cargo.toml` against the extracted crate);
   `UPSTREAM.md` lists what upstream absorbed and what the host must not
   regress. `0008` revives the retired upload patch's byte-span idea on top of
   upstream's revision gating: the gate decides what changed, the shared
-  buffer batches the write.
+  buffer batches the write. `0009` reads the fade times from the file
+  metadata, so a motion that declares an instant cut is played as one instead
+  of dissolving through poses the artist never keyed.
 - The out-of-range tolerance keeps model-free coverage: four unit tests pin the
   single/multi-key boundary asymmetry and the snap epsilon, and one parts test
   pins the part-hide cascade. Appendix B is updated.
@@ -421,7 +423,8 @@ Remaining work, in order:
 
 1. Open the upstream issue or PR for the parameter-derived tolerance, link it
    from the `0005` header and `UPSTREAM.md`, and move that patch from
-   `local-only` to `upstream-issue`.
+   `local-only` to `upstream-issue`. The saved-pose fades (`0007`) and the
+   metadata fade times (`0009`) are upstream-PR candidates on the same list.
 2. Record the manual GPU (Windows D3D12 viewer) and Android checks before a
    release tag (V8). The asset-gated gate has now run against a local corpus:
    on 2026-12-11 the eight host `#[ignore]`d tests passed and a 248-model sweep
@@ -444,7 +447,7 @@ Remaining work, in order:
 | Dependency contract | edition 2024, `wgpu` 30.0.0, optional `wgpu` feature |
 | Integration point | root `Cargo.toml` `[patch.crates-io]` → `third_party/mocari` |
 | Pinned archive | `third_party/mocari/upstream/mocari-0.4.2.crate` (checksum above) |
-| Patch set | `third_party/mocari/patches/series`, eight patches |
+| Patch set | `third_party/mocari/patches/series`, nine patches |
 
 Upstream publishes no CHANGELOG, so release notes are derived from crate
 diffs; record what was reviewed in `UPSTREAM.md` rather than trusting memory.
@@ -459,7 +462,8 @@ diffs; record what was reviewed in `UPSTREAM.md` rather than trusting memory.
 | Degenerate glue entries (both ends name the same drawable) are skipped instead of failing the whole load | `moc3/glues.rs`, `0006` | `glues::tests::degenerate_self_glue_entries_are_skipped`; corpus sweep loads 248/248 |
 | Full mip chain with alpha-weighted filtering, trilinear minification | `render/wgpu/{texture,pipeline}.rs`, `0004` | `texture::tests`, `MipmapFilterMode::Linear` in `pipeline.rs` |
 | Incremental mesh update equals a full rebuild | upstream 0.4.2 (`moc3/mesh_build.rs`, `runtime.rs`) | `tests/runtime.rs::incremental_glue_updates_match_fresh_instances_without_refreshing_every_mesh` (asset-gated) |
-| Motion fades blend from the pose on screen, so a loop boundary does not reset the model to its defaults | `animation.rs`, `motion.rs`, `0007` | `animation::tests::a_looping_fade_blends_from_the_saved_pose_not_the_model_default` (asset-gated) |
+| Motion fades blend from the pose on screen, so a loop boundary does not reset the model to its defaults, and a motion change keeps the channels the incoming motion does not drive | `animation.rs`, `motion.rs`, `0007` | `animation::tests::a_looping_fade_blends_from_the_saved_pose_not_the_model_default`, `animation::tests::a_motion_change_keeps_channels_the_new_motion_does_not_drive` (asset-gated) |
+| Motion fade times come from `Meta.FadeInTime`/`Meta.FadeOutTime`, so a motion that declares an instant cut is played as one | `json/motion3.rs`, `tests/motion3.rs`, `0009` | `motion_fades_are_read_from_the_metadata_the_artist_authors` |
 | Drawable vertices upload once per frame through one shared buffer, not once per drawable | `render/wgpu/{buffers,draw}.rs`, `0008` | `buffers::tests::vertex_spans_are_contiguous_and_upload_aligned`, `buffers::tests::stage_vertex_update_reports_only_changed_bytes`; headless frame-cost measurement in `UPSTREAM.md` |
 | Draw order and clipping preserved: mask passes, offscreen group compositing, then the model pass, all inside `WgpuModelRenderer` | `crates/mocari_host/src/render/`, Mocari `render/wgpu` | `docs/ARCHITECTURE.md` rendering invariants |
 | No bundled model assets; no extraction | vendor crate and app | `AGENTS.md`, `scripts/check-public-tree.sh` |

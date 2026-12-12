@@ -49,19 +49,15 @@ impl Motion3 {
             .into_iter()
             .map(|curve| MotionCurve::from_raw(curve, are_beziers_restricted))
             .collect::<Result<Vec<_>>>()?;
+        let fade_in_time = resolved_motion_fade_time(raw.meta.fade_in_time, raw.fade_in_time);
+        let fade_out_time = resolved_motion_fade_time(raw.meta.fade_out_time, raw.fade_out_time);
 
         Ok(Self {
             version: raw.version,
             meta: raw.meta,
             curves,
-            fade_in_time: raw
-                .fade_in_time
-                .filter(|v| v.is_finite() && *v >= 0.0)
-                .unwrap_or(1.0),
-            fade_out_time: raw
-                .fade_out_time
-                .filter(|v| v.is_finite() && *v >= 0.0)
-                .unwrap_or(1.0),
+            fade_in_time,
+            fade_out_time,
             events,
         })
     }
@@ -132,6 +128,12 @@ pub struct MotionMeta {
     user_data_count: u32,
     #[serde(rename = "TotalUserDataSize", default)]
     total_user_data_size: u32,
+    /// Fade-in time in seconds, as `motion3.json` v3 declares it.
+    #[serde(rename = "FadeInTime", default)]
+    fade_in_time: Option<f32>,
+    /// Fade-out time in seconds, as `motion3.json` v3 declares it.
+    #[serde(rename = "FadeOutTime", default)]
+    fade_out_time: Option<f32>,
 }
 
 impl MotionMeta {
@@ -178,6 +180,19 @@ impl MotionMeta {
     /// Returns the total user-data byte size reported by the file metadata.
     pub fn total_user_data_size(&self) -> u32 {
         self.total_user_data_size
+    }
+
+    /// Returns the fade-in time the file declares, if any.
+    ///
+    /// `motion3.json` v3 keeps these next to `Duration` and `Loop`; a motion
+    /// that declares none plays with [`Motion3::fade_in_time`]'s fallback.
+    pub fn fade_in_time(&self) -> Option<f32> {
+        self.fade_in_time
+    }
+
+    /// Returns the fade-out time the file declares, if any.
+    pub fn fade_out_time(&self) -> Option<f32> {
+        self.fade_out_time
     }
 }
 
@@ -280,6 +295,20 @@ pub fn easing_sine(value: f32) -> f32 {
     }
 
     0.5 - 0.5 * (value * std::f32::consts::PI).cos()
+}
+
+/// Resolves the fade time a motion declares for one direction.
+///
+/// `motion3.json` v3 declares `Meta.FadeInTime` and `Meta.FadeOutTime`;
+/// older files wrote the same fields at the top level. Reading only the top
+/// level skipped every v3 file, so each motion fell back to the one-second
+/// default and played with a fade the artist never authored — most files
+/// declare `0.0`, an instant cut. Invalid values are ignored, and a file that
+/// declares neither keeps the historical Mocari default.
+fn resolved_motion_fade_time(meta: Option<f32>, top_level: Option<f32>) -> f32 {
+    meta.or(top_level)
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .unwrap_or(1.0)
 }
 
 /// Calculates a motion-level fade-in weight.

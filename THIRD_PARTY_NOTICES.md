@@ -21,10 +21,11 @@ The vendored copy is patched to derive Cubism's out-of-range tolerance from the
 model's parameter metadata (including the part-level hide cascade upstream
 omits), to tolerate negative drawable-mask placeholders, to build a texture mip
 chain for scaled-down models, to skip degenerate glue entries instead of
-rejecting the whole model, to fade motions from the pose the previous frame
-produced instead of from the model defaults, and to upload drawable vertices
-through one shared buffer instead of one write per drawable. These
-modifications are distributed under the same MIT license.
+rejecting the whole model, to read motion fade times from the file metadata and
+to fade motions from the pose the previous frame produced instead of from the
+model defaults, and to upload drawable vertices through one shared buffer
+instead of one write per drawable. These modifications are distributed under
+the same MIT license.
 
 ## Rust dependencies
 

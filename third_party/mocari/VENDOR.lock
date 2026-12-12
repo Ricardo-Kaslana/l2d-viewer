@@ -8,14 +8,14 @@
 # baseline-source   = "crates.io"
 # upstream-git-sha1 = "7146a333ed4926feff8a2da62da5eed7fc84c51e"
 # crate-sha256      = "bbd5383908832a6d680f1c25d21055727cbd598d0b7b685ca767570b02535371"
-# patch-set         = "patches/series (stage 1, 8 patches)"
+# patch-set         = "patches/series (stage 1, 9 patches)"
 # hashed-scope      = "src/, tests/, examples/, Cargo.toml, Cargo.lock"
 # excluded          = "README.md, LICENSE, UPSTREAM.md, VENDOR.lock, target/"
 
 sha256 ad2e583356f9d2c0744c66668d4cb9493d160ee718d9721a937f74688007c4d6  Cargo.lock
 sha256 5b6225e4b4b2b82af58aa8e4cd9c7884246f66522ac40af252c90eaca8033f3c  Cargo.toml
 sha256 e7fae1907af79e4159fda8f1af9d7864a5f84cd6013a3d19c5a901d027ee510d  examples/show_model.rs
-sha256 6a197dd4fad84bfaf8c560c1317749c66644142eb2bd16cf391ae2a3e32382cf  src/animation.rs
+sha256 45a1900248359c60c5c8d15dad76404e433741e1954c9abec2e28d18945247fe  src/animation.rs
 sha256 16531d02f21ac5b4ff8f2cffe6c36b938b33753535a957226b46bfc8632feb5f  src/assets.rs
 sha256 65a127f48037e5ae27599b25308bf4eae14b2a0f0e8a269515e853aa108450d2  src/core/art_mesh.rs
 sha256 119d1ad34f6d25920fc574f77f8bfdd312a822b43b64aad9cd6626c8405305f8  src/core/blend.rs
@@ -34,7 +34,7 @@ sha256 c97a8a7c4857b9437019bc0e2e885577097cf730c60871ecaaf7fb1dbef676b1  src/jso
 sha256 c9421828d72909db50d5814cf50051517a6bac4371a160f872bed207c1597bdc  src/json/expression3.rs
 sha256 aacc227452630e540a001208860e84a55f12f2d70a8f5f28c354fdc7ff50a41d  src/json/mod.rs
 sha256 7017952a587660c43919c7b8aa749c09116efef23c87e35b60b73bb8b194e6f2  src/json/model3.rs
-sha256 8c1aac724dd4437811dc5f57c49bb9d239bb5808de4eb0fe24e50853d8633ff7  src/json/motion3.rs
+sha256 d894cca67f95bc08bbaf11d97a936f20681e41142f439db45ae5af5e377c554f  src/json/motion3.rs
 sha256 d0babac9b63cf1f1fe5c6fac32a35bdedeb4fb8914e12e2f09c3fe8382ca354d  src/json/physics3.rs
 sha256 a22ab2d0d411831ca64b63fc4aeea29853911a77c9dc535830a6e492f64aecb1  src/json/pose3.rs
 sha256 efabd8d984e3a677449a48d5c8c487cf3b979b26d5f5e926e29448d7f1835083  src/lib.rs
@@ -84,7 +84,7 @@ sha256 aa9c8dc381c325300b26dce460c239e37e3f9abafd9c86c45228f052238c3804  tests/e
 sha256 a9d100cf72db93e2d0bde4613837cbf5f32673e138c565261fe515f1d15e3b8f  tests/json.rs
 sha256 57bc7e38c367bf9843fcf6c985f08653bea22927041c4f428893aefe871050c8  tests/moc3_art_meshes.rs
 sha256 d04c9cd9baefaf6d9a9356cfe550a66e2822424197c673e21e1723be885099c0  tests/moc3_parsing.rs
-sha256 d186d6c8f5bca404cd79013abac586fcc14088530030e2b39619fefd5962defe  tests/motion3.rs
+sha256 401e8d289e09da48c9ece074925f5b9b98867e21036814e824c89e6e3a93c735  tests/motion3.rs
 sha256 e512e796dada86a590cc8534959b99ea790a8dacd43d661322ba7c661670f5ee  tests/physics3.rs
 sha256 c293e1bae538cf0c6fa765ad932d0f33a7353df608ce7fc93cbb57b4648cf853  tests/physics_math.rs
 sha256 c895bacddd1254a61d110f3db652a772b77c284dc172b7b1be37fc9793180d92  tests/render_common.rs

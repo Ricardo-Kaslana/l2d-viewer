@@ -54,6 +54,18 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Fixed
 
+- Changing motions no longer makes a limb vanish for a moment. Mocari resolved a
+  motion's fade times from a top-level `FadeInTime`/`FadeOutTime` pair, but a
+  `motion3.json` v3 file declares both inside `Meta`, so every motion silently
+  fell back to a one-second crossfade. These models declare `0.0` — an instant
+  cut — and the unwanted fade walked the pose through values the artist never
+  keyed: on `feiteliedadi_4`, switching `idle2` to `idle20` hides the redundant
+  arm at 0.5, shows another variant at 0.0, and the blend spent 0.87 s in the
+  interval where both are hidden, so the arm disappeared and then reappeared, in
+  both directions. Vendored patch `0009` reads the fade times from `Meta` (the
+  top-level pair stays as the fallback for older files), so a declared cut stays
+  a cut, a declared fade keeps its authored length, and an interrupted motion
+  stops at once instead of lingering for a second.
 - Motion playback no longer resets the model for a frame at every loop restart.
   Mocari 0.4.2 began applying motion fades, but its animator reset parameters
   and part opacities to the model defaults before a fade, so the fade blended
@@ -61,7 +73,9 @@ The project intends to use semantic versioning for tagged releases.
   snapped the whole model to its defaults once per loop and eased back over the
   fade, and limbs that a `PartOpacity` curve or a pose group hides visibly
   turned transparent and reappeared. Vendored patch `0007` keeps the pose the
-  previous frame's motions produced and fades from it.
+  previous frame's motions produced and fades from it; a motion change now also
+  keeps the channels the incoming motion does not drive instead of dropping them
+  to the model defaults.
 - Models with many drawables no longer cost several milliseconds of CPU per
   frame to upload. Mocari 0.4.2 writes each changed drawable's vertices with its
   own buffer write; an idle animation on an 878-drawable model issued about 500

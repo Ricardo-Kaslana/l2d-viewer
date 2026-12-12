@@ -239,9 +239,12 @@ impl ModelAnimator {
         runtime.reset_part_opacities();
         runtime.set_opacity(1.0);
         // Blend from the pose the viewer saw rather than from the model
-        // defaults the reset above just installed. Only parameters and parts
-        // an active motion drives are restored, so the controllers below still
-        // start from the defaults and cannot accumulate across frames.
+        // defaults the reset above just installed. Parameters come back
+        // wholesale, like the reference runtime's `LoadParameters`, so a
+        // channel the current motions do not drive keeps what the previous
+        // motion left instead of snapping to the model default. Part opacities
+        // only come back for parts an active motion drives; pose groups own the
+        // rest and re-evaluate them below.
         self.restore_saved_pose(runtime);
         self.motions.tick(delta);
         self.motions.apply(runtime);
@@ -270,9 +273,7 @@ impl ModelAnimator {
         let parameter_count = runtime.parameter_values().len();
         if self.saved_parameters.len() == parameter_count {
             for (index, &value) in self.saved_parameters.iter().enumerate() {
-                if self.motions.affects_parameter(runtime, index) {
-                    runtime.set_parameter_by_index(index, value);
-                }
+                runtime.set_parameter_by_index(index, value);
             }
         }
         for index in self.motions.part_opacity_indices(runtime) {
@@ -371,6 +372,73 @@ mod tests {
             maximum < 0.3,
             "a looping fade must blend from the saved pose, not the model \
              default: opacity ranged {minimum}..{maximum}"
+        );
+    }
+
+    /// A motion change must not snap channels the new motion does not drive.
+    ///
+    /// The reference runtime's `LoadParameters` restores every parameter from
+    /// the pose saved after the previous frame's motions, so a channel the new
+    /// motion leaves alone keeps what the viewer already sees. Restoring only
+    /// the channels the active motions drive resets the rest to the model
+    /// defaults instead, which snaps a limb or the head whenever two motions
+    /// animate different parameter sets — the same class of pop the viewer
+    /// reports as a part disappearing for a moment on a motion change.
+    #[test]
+    #[ignore = "requires L2D_TEST_MODEL"]
+    fn a_motion_change_keeps_channels_the_new_motion_does_not_drive() {
+        let Some(path) = crate::test_support::test_model_path() else {
+            panic!("set L2D_TEST_MODEL to a valid .model3.json");
+        };
+        let loaded = load_model_runtime(&path).unwrap();
+        let mut runtime = loaded.runtime().clone();
+        runtime.clear_physics();
+
+        let ids = runtime.parameter_ids().to_vec();
+        assert!(ids.len() >= 2, "the model declares at least two parameters");
+        let (first, second) = (ids[0].clone(), ids[1].clone());
+        let default = runtime.parameter_value(&first).unwrap();
+        let value = [10.0_f32, -10.0, 5.0, -5.0, 1.0, -1.0]
+            .into_iter()
+            .find(|candidate| {
+                runtime.set_parameter(&first, *candidate);
+                let applied = runtime.parameter_value(&first).unwrap();
+                (applied - default).abs() > 0.001
+            })
+            .expect("a parameter accepts a value away from its default");
+        runtime.set_parameter(&first, default);
+
+        let motion_a = Motion3::from_json_str(&format!(
+            r#"{{"Version":3,"Meta":{{"Duration":1.0,"Fps":30.0,"Loop":true,"FadeInTime":0.0,"FadeOutTime":0.0}},"Curves":[{{"Target":"Parameter","Id":"{first}","Segments":[0.0,{value},0,1.0,{value}]}}]}}"#
+        ))
+        .unwrap();
+        let motion_b = Motion3::from_json_str(&format!(
+            r#"{{"Version":3,"Meta":{{"Duration":1.0,"Fps":30.0,"Loop":true,"FadeInTime":0.0,"FadeOutTime":0.0}},"Curves":[{{"Target":"Parameter","Id":"{second}","Segments":[0.0,0.0,0,1.0,0.0]}}]}}"#
+        ))
+        .unwrap();
+
+        let mut animator = ModelAnimator::default();
+        animator
+            .motions
+            .play(MotionPlayer::new(motion_a), MotionPriority::Idle);
+        for _ in 0..10 {
+            animator.update(&mut runtime, 1.0 / 30.0).unwrap();
+        }
+        let driven = runtime.parameter_value(&first).unwrap();
+        assert!(
+            (driven - default).abs() > 0.001,
+            "the first motion must move {first} away from its default"
+        );
+
+        animator
+            .motions
+            .play(MotionPlayer::new(motion_b), MotionPriority::Normal);
+        animator.update(&mut runtime, 1.0 / 30.0).unwrap();
+        let kept = runtime.parameter_value(&first).unwrap();
+        assert!(
+            (kept - driven).abs() < 0.001,
+            "a channel the new motion does not drive must keep {driven}, got \
+             {kept} (default {default})"
         );
     }
 }

@@ -66,12 +66,21 @@ model through Mocari's override hook, not by writing parameter values:
   is why a pinned parameter holds across frames while the rest of the model
   keeps blinking, breathing, and following the pointer, and why physics still
   sees the pinned value as input.
+- Each motion plays with the fade times its own file declares
+  (`Meta.FadeInTime`/`Meta.FadeOutTime`, vendored patch `0009`); only a file that
+  declares neither falls back to Mocari's one-second default. Azur Lane motions
+  declare `0.0`, an instant cut, and dissolving them instead walks the pose
+  through values the artist never keyed — on `feiteliedadi_4` that hides the arm
+  for almost a second on every motion change.
 - A motion fade never blends from those reset defaults: the animator keeps the
   parameters, part opacities, and model opacity the previous frame's motions
-  produced and restores the columns an active motion drives before the fade is
-  applied (vendored patch `0007`). Without it every loop boundary would show a
-  one-frame reset to the rest pose, which reads as limbs turning transparent
-  and easing back in.
+  produced and restores them before the fade is applied (vendored patch `0007`).
+  Parameters are restored wholesale, like the reference runtime's
+  `LoadParameters`, so a channel the incoming motion does not drive keeps the
+  pose on screen; part opacities are restored only for parts an active motion
+  drives, because pose groups own the rest. Without it every loop boundary would
+  show a one-frame reset to the rest pose, which reads as limbs turning
+  transparent and easing back in.
 - Repeat flags follow the precedence Mocari defines: a per-parameter override
   beats the model-wide override, which beats the flag the model authored. The
   row menu sets Wrap or Clamp, or returns the parameter to inherit (the
