@@ -112,7 +112,7 @@ reset. Each fetch publishes a fresh snapshot list, which the panel reads as
 ## Windows path
 
 - Flutter's Windows runner registers a GPU surface texture through
-  `app/windows/runner/texture_handler.cpp`.
+  `app/windows/texture_handler.cpp`.
 - Rust creates a D3D12 shared texture with
   `HEAP_FLAG_SHARED | ALLOW_SIMULTANEOUS_ACCESS` in
   `crates/mocari_host/src/render/shared_offscreen.rs`.
@@ -122,6 +122,12 @@ reset. Each fetch publishes a fresh snapshot list, which the panel reads as
 - On resize, Rust creates a new shared resource. Flutter must swap the NT
   handle through the texture channel's `update` method while keeping the same
   Flutter texture id. Do **not** unregister/register during a resize.
+- The producer closes the previous generation's NT handle as soon as it
+  reallocates, so a rapid resize can outrun the asynchronous `update`. The
+  runner classifies `DuplicateHandle(ERROR_INVALID_HANDLE)` as a stale handle:
+  `update` keeps the current texture and returns its id, `register` returns
+  `-2` (retry), and Dart retries on the next `Updated` event instead of
+  clearing the texture id or surfacing an error.
 - The runner treats `ObtainDescriptor` (raster thread) as a heartbeat while
   Dart keeps marking frames. Flutter 3.35.5 never recovers from a lost ANGLE
   EGL context after a GPU driver reset; ten silent seconds restart the process

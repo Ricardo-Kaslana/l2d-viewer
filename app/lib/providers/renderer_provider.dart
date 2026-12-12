@@ -832,6 +832,11 @@ class RendererNotifier extends StateNotifier<RendererState> {
   /// dispose(), where reading `state` is illegal.
   int? _registeredTextureId;
 
+  /// Error message currently attributed to a failed texture registration.
+  /// A later successful register/update clears it, so a transient failure
+  /// (e.g. race with a resize) cannot leave a permanent error banner.
+  String? _textureRegisterError;
+
   // Dart-side frame-pacing profiler, gated by the L2D_PROFILE env var.
   // Prints periodic stats via debugPrint so they show in the `flutter run`
   // console (native Rust stderr does not surface there for a GUI process).
@@ -1758,6 +1763,7 @@ class RendererNotifier extends StateNotifier<RendererState> {
 
     _registeredNativeHandle = null;
     _registeredTextureId = null;
+    _textureRegisterError = null;
     _fpsFrames = 0;
     _fpsClock.reset();
     if (mounted) {
@@ -1871,25 +1877,69 @@ class RendererNotifier extends StateNotifier<RendererState> {
         } else {
           id = await TextureMethodChannel.instance.register(handle);
         }
+        if (id == TextureMethodChannel.staleHandle) {
+          // The Rust frame loop reallocated the D3D12 texture and closed
+          // this NT handle before the platform thread could duplicate it.
+          // The next Updated event carries the newest handle; keep the
+          // current texture on screen and retry then. This is expected
+          // during a rapid resize, not a renderer failure.
+          debugLog(
+            '[renderer] texture ${needsReregister ? 'update' : 'register'} '
+            'skipped a stale handle; retrying on the next frame',
+          );
+          return;
+        }
         if (id < 0) {
+          if (needsReregister) {
+            // Keep the registered TextureLayer and its last frame; the
+            // frame loop retries on the next Updated event. Tearing the
+            // texture down would blank the viewer during a transient
+            // platform-side failure.
+            debugLog('[renderer] texture update failed ($id); retrying');
+            return;
+          }
           // Leave _registeredNativeHandle unset so the next Updated
           // event retries the registration instead of latching a
           // permanently invalid texture id.
           _registeredTextureId = null;
+          final message = 'texture register returned invalid id: $id';
+          _textureRegisterError = message;
           state = state.copyWith(
             status: RendererStatus.error,
-            errorMessage: 'texture register returned invalid id: $id',
+            errorMessage: message,
             clearTextureId: true,
           );
           return;
         }
+        // A successful swap recovers from an earlier registration error
+        // (e.g. the first attempt raced a resize). Only clear the error
+        // when it is the one this notifier set; a load/render error must
+        // stay visible.
+        final recoveredFromTextureError =
+            _textureRegisterError != null &&
+            state.status == RendererStatus.error &&
+            state.errorMessage == _textureRegisterError;
+        _textureRegisterError = null;
         _registeredNativeHandle = incoming;
         _registeredTextureId = id;
-        state = state.copyWith(textureId: id, frameCount: 1);
+        state = state.copyWith(
+          textureId: id,
+          frameCount: 1,
+          status: recoveredFromTextureError ? RendererStatus.ready : null,
+          clearError: recoveredFromTextureError,
+        );
       } catch (e) {
+        if (needsReregister) {
+          // Same rationale as a negative update result: keep the current
+          // texture and let the next frame retry.
+          debugLog('[renderer] texture update threw; retrying: $e');
+          return;
+        }
+        final message = 'texture register failed: ${_rendererErrorText(e)}';
+        _textureRegisterError = message;
         state = state.copyWith(
           status: RendererStatus.error,
-          errorMessage: 'texture register failed: ${_rendererErrorText(e)}',
+          errorMessage: message,
         );
         return;
       } finally {

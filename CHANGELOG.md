@@ -79,6 +79,13 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Fixed
 
+- Rapidly resizing the Windows window no longer surfaces
+  `texture register returned invalid id: -1`. A resize can reallocate the
+  D3D12 shared texture and close its NT handle before the runner duplicates
+  it; the runner now treats that `ERROR_INVALID_HANDLE` as a stale handle,
+  keeps the current texture registered, and Dart retries with the next frame
+  instead of clearing the texture id or leaving a permanent error banner. See
+  `docs/postmortem/2026-12-12-windows-rapid-resize-stale-nt-handle.md`.
 - A Windows GPU driver reset (TDR) no longer leaves the Viewer permanently
   frozen. Flutter 3.35.5 cannot recreate a lost ANGLE EGL context, so after the
   driver reset every frame failed `eglMakeCurrent` while Dart and the message

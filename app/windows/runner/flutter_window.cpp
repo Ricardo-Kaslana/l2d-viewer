@@ -31,6 +31,12 @@ constexpr auto kGpuRestartLoopWindow = std::chrono::minutes(3);
 // restart happens outside Flutter's method-channel callback.
 constexpr UINT kGpuContextLostMessage = WM_APP + 0x4C32;
 
+// Method-channel sentinel for `register`: the NT handle was superseded and
+// closed by the Rust frame loop before the platform thread could duplicate
+// it. This is expected during a rapid resize; Dart retries on the next
+// Updated event (which carries a newer handle) without surfacing an error.
+constexpr int64_t kStaleTextureHandleId = -2;
+
 // The StandardMethodCodec encodes Dart `int` as either Int32 (when the
 // value fits in `int32_t`) or Int64 otherwise. NT handles from
 // `ID3D12Device::CreateSharedHandle` frequently have the high bit set
@@ -148,7 +154,24 @@ bool FlutterWindow::OnCreate() {
           // OpenSharedHandle.
           (void)width;
           (void)height;
-          if (!texture_handler_->OpenSharedHandle(handle)) {
+          const TextureHandler::OpenSharedHandleResult open_result =
+              texture_handler_->OpenSharedHandle(handle);
+          if (open_result ==
+              TextureHandler::OpenSharedHandleResult::kStaleHandle) {
+            // The handle died before it reached us (a resize reallocated the
+            // texture). There is no registered texture to fall back to, so
+            // ask Dart to retry with the next Updated event instead of
+            // tearing down the renderer with a fatal error.
+            std::fprintf(stderr,
+                         "[live2d/texture] register: handle 0x%llx was "
+                         "already closed by the producer; retrying on the "
+                         "next frame\n",
+                         static_cast<unsigned long long>(handle));
+            result->Success(
+                flutter::EncodableValue(kStaleTextureHandleId));
+            return;
+          }
+          if (open_result != TextureHandler::OpenSharedHandleResult::kOk) {
             result->Success(flutter::EncodableValue(static_cast<int64_t>(-1)));
             return;
           }
@@ -178,7 +201,25 @@ bool FlutterWindow::OnCreate() {
             return;
           }
           const auto handle = static_cast<uint64_t>(ReadInt64Arg(n_it->second));
-          if (!texture_handler_->OpenSharedHandle(handle)) {
+          const TextureHandler::OpenSharedHandleResult open_result =
+              texture_handler_->OpenSharedHandle(handle);
+          if (open_result ==
+              TextureHandler::OpenSharedHandleResult::kStaleHandle) {
+            // A rapid resize reallocated the texture and closed this NT
+            // handle before the update landed. Keep the currently registered
+            // texture and report its id: the raster thread can still sample
+            // it, and the next Updated event (which already carries the
+            // newest handle) will swap it in place.
+            const int64_t id = texture_handler_->GetTextureId();
+            std::fprintf(stderr,
+                         "[live2d/texture] update: handle 0x%llx was already "
+                         "closed by the producer; keeping texture id %lld\n",
+                         static_cast<unsigned long long>(handle),
+                         static_cast<long long>(id));
+            result->Success(flutter::EncodableValue(id));
+            return;
+          }
+          if (open_result != TextureHandler::OpenSharedHandleResult::kOk) {
             result->Success(flutter::EncodableValue(static_cast<int64_t>(-1)));
             return;
           }

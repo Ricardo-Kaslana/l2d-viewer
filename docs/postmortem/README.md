@@ -18,6 +18,7 @@ Read the linked note before changing the corresponding path.
 | [2026-07-31-android-perf-optimization.md](2026-07-31-android-perf-optimization.md) | Android performance work: shared vertex buffers, dirty updates, mip generation, and reduced per-frame writes. | Changing the wgpu bridge, mesh updates, or texture sampling. |
 | [2026-08-01-invalid-mask-drawable-index.md](2026-08-01-invalid-mask-drawable-index.md) | Some exporters use `-1` as a "no mask" placeholder; passing it to the renderer failed the whole model load. | Changing drawable-mask parsing or clipping resource creation. |
 | [2026-12-12-windows-gpu-tdr-egl-context-lost.md](2026-12-12-windows-gpu-tdr-egl-context-lost.md) | A GPU driver reset removed ANGLE's D3D11 device; Flutter 3.35.5 never recreates a lost EGL context, leaving a frozen window. The runner now restarts on a silent external-texture raster heartbeat. | Changing the Windows texture handler, `mark_frame_available`, or the runner watchdog. |
+| [2026-12-12-windows-rapid-resize-stale-nt-handle.md](2026-12-12-windows-rapid-resize-stale-nt-handle.md) | A rapid resize closed a shared-texture NT handle before the runner duplicated it; `DuplicateHandle(ERROR_INVALID_HANDLE)` surfaced as `texture register returned invalid id: -1`. Stale handles are now retried while the current texture stays registered. | Changing resize handling, `TextureHandler::OpenSharedHandle`, or texture register/update error handling. |
 
 ## Rules that came from these notes
 
@@ -30,6 +31,9 @@ Read the linked note before changing the corresponding path.
   device and reloading the model.
 - Do not assume the Flutter engine recovers from a lost EGL context; keep the
   Windows raster-heartbeat watchdog and its restart path.
+- Do not treat a shared-texture NT handle that was closed by a resize as a
+  fatal registration error; keep the current texture and retry on the next
+  `Updated` event.
 - Do not treat a green GPU-less CI run as rendering coverage.
 
 If a note becomes obsolete, replace it with a current note rather than deleting

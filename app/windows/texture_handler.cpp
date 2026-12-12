@@ -206,10 +206,11 @@ bool TextureHandler::Initialize() {
   return true;
 }
 
-bool TextureHandler::OpenSharedHandle(uint64_t handle) {
+TextureHandler::OpenSharedHandleResult TextureHandler::OpenSharedHandle(
+    uint64_t handle) {
   if (!device_) {
     std::fprintf(stderr, "[live2d/texture] OpenSharedHandle: device_ is null\n");
-    return false;
+    return OpenSharedHandleResult::kError;
   }
 
   HANDLE src_handle = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(handle));
@@ -217,7 +218,7 @@ bool TextureHandler::OpenSharedHandle(uint64_t handle) {
     std::fprintf(stderr,
                  "[live2d/texture] OpenSharedHandle: handle 0x%llx is null or INVALID_HANDLE_VALUE\n",
                  static_cast<unsigned long long>(handle));
-    return false;
+    return OpenSharedHandleResult::kError;
   }
 
   // Duplicate the NT handle into our own handle table. The original
@@ -237,12 +238,19 @@ bool TextureHandler::OpenSharedHandle(uint64_t handle) {
   if (!DuplicateHandle(current_process, src_handle,
                        current_process, &dup_handle,
                        0, FALSE, DUPLICATE_SAME_ACCESS)) {
+    const DWORD gle = GetLastError();
     std::fprintf(stderr,
                  "[live2d/texture] OpenSharedHandle: DuplicateHandle failed "
                  "for handle=0x%llx with GLE=%lu\n",
                  static_cast<unsigned long long>(handle),
-                 static_cast<unsigned long>(GetLastError()));
-    return false;
+                 static_cast<unsigned long>(gle));
+    // ERROR_INVALID_HANDLE means the Rust side already reallocated the
+    // shared texture and closed this NT handle while our `update` call was
+    // queued behind a resize. That is the expected rapid-resize race, not
+    // a renderer failure: the caller keeps the current texture and waits
+    // for the next Updated event.
+    return gle == ERROR_INVALID_HANDLE ? OpenSharedHandleResult::kStaleHandle
+                                       : OpenSharedHandleResult::kError;
   }
 
   // Open the resource *on our own D3D11 device* purely to read its
@@ -261,7 +269,7 @@ bool TextureHandler::OpenSharedHandle(uint64_t handle) {
                  static_cast<unsigned long long>(handle),
                  static_cast<unsigned long>(hr));
     CloseHandle(dup_handle);
-    return false;
+    return OpenSharedHandleResult::kError;
   }
 
   Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
@@ -272,7 +280,7 @@ bool TextureHandler::OpenSharedHandle(uint64_t handle) {
                  "failed with hr=0x%08lx\n",
                  static_cast<unsigned long>(hr));
     CloseHandle(dup_handle);
-    return false;
+    return OpenSharedHandleResult::kError;
   }
 
   D3D11_TEXTURE2D_DESC desc{};
@@ -305,7 +313,7 @@ bool TextureHandler::OpenSharedHandle(uint64_t handle) {
                "[live2d/texture] OpenSharedHandle: duplicated NT handle 0x%p "
                "for DxgiSharedHand surface type\n",
                dup_handle);
-  return true;
+  return OpenSharedHandleResult::kOk;
 }
 
 uint32_t TextureHandler::GetWidth() const {

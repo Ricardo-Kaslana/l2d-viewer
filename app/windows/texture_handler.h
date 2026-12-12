@@ -20,6 +20,21 @@ class TextureHandler {
   // Returns true on success.
   bool Initialize();
 
+  // Result of OpenSharedHandle.
+  enum class OpenSharedHandleResult {
+    // The handle was duplicated and imported; the current
+    // {handle,width,height} snapshot now points at it.
+    kOk,
+    // The NT handle was already closed by the producer. This is expected
+    // during a rapid resize: the Rust frame loop reallocated the shared
+    // texture and closed the old NT handle before this method-channel call
+    // reached the platform thread. The current snapshot is still valid;
+    // the next Updated event carries the newest handle.
+    kStaleHandle,
+    // A real import failure (D3D11 device, OpenSharedResource1, ...).
+    kError,
+  };
+
   // Open a shared texture handle (from D3D12 shared resource).
   // |handle| is the NT handle value exported by SharedTextureHandle
   // (minted by `ID3D12Device::CreateSharedHandle`). We duplicate it
@@ -28,7 +43,7 @@ class TextureHandler {
   // letting ANGLE open it on its own D3D11 device (the cross-device
   // `eglBindTexImage` path was failing for a texture we opened on a
   // private D3D11 device; see docs/ARCHITECTURE.md).
-  bool OpenSharedHandle(uint64_t handle);
+  OpenSharedHandleResult OpenSharedHandle(uint64_t handle);
 
   // Get the width of the currently opened texture.
   // Returns 0 if no texture is open.
@@ -41,6 +56,11 @@ class TextureHandler {
   // Register the current D3D11 texture with Flutter's texture registrar.
   // Returns the Flutter texture ID, or -1 on failure.
   int64_t RegisterWithFlutter(flutter::TextureRegistrar* registrar);
+
+  // The Flutter texture ID minted by RegisterWithFlutter, or -1 when no
+  // texture is registered. Used by the `update` handler to keep the
+  // existing id when a stale handle is ignored.
+  int64_t GetTextureId() const { return flutter_texture_id_; }
 
   // Unregister the texture from Flutter.
   void UnregisterFromFlutter(flutter::TextureRegistrar* registrar);

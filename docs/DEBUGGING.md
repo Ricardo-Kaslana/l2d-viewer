@@ -108,6 +108,13 @@ raster thread and crash the process. See
 `docs/postmortem/2026-07-21-viewer-setwindowsize-black-bars.md` and
 `docs/postmortem/2026-07-30-windows-model-switch-process-crash.md`.
 
+A rapid resize can also close an NT handle before the platform thread
+duplicates it. The runner logs `DuplicateHandle failed ... GLE=6`; older builds
+turned that into `texture register returned invalid id: -1` in the UI. Stale
+handles are now retried: `update` keeps the current texture, `register` returns
+`-2`, and Dart retries on the next frame. See
+`docs/postmortem/2026-12-12-windows-rapid-resize-stale-nt-handle.md`.
+
 ### Hover flicker
 
 The shared texture must not be written by the mask/model draw calls directly.
