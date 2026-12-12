@@ -122,6 +122,11 @@ reset. Each fetch publishes a fresh snapshot list, which the panel reads as
 - On resize, Rust creates a new shared resource. Flutter must swap the NT
   handle through the texture channel's `update` method while keeping the same
   Flutter texture id. Do **not** unregister/register during a resize.
+- The runner treats `ObtainDescriptor` (raster thread) as a heartbeat while
+  Dart keeps marking frames. Flutter 3.35.5 never recovers from a lost ANGLE
+  EGL context after a GPU driver reset; ten silent seconds restart the process
+  instead of leaving a frozen window. See
+  `docs/postmortem/2026-12-12-windows-gpu-tdr-egl-context-lost.md`.
 
 ## Android path
 

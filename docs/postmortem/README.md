@@ -17,6 +17,7 @@ Read the linked note before changing the corresponding path.
 | [2026-07-30-windows-model-switch-process-crash.md](2026-07-30-windows-model-switch-process-crash.md) | Two independent Windows crashes: D3D12 teardown of a manually-created resource, and a fastfail from unregistering a texture while the raster thread painted. | Changing D3D12 COM resources, texture registration, or resize handling. |
 | [2026-07-31-android-perf-optimization.md](2026-07-31-android-perf-optimization.md) | Android performance work: shared vertex buffers, dirty updates, mip generation, and reduced per-frame writes. | Changing the wgpu bridge, mesh updates, or texture sampling. |
 | [2026-08-01-invalid-mask-drawable-index.md](2026-08-01-invalid-mask-drawable-index.md) | Some exporters use `-1` as a "no mask" placeholder; passing it to the renderer failed the whole model load. | Changing drawable-mask parsing or clipping resource creation. |
+| [2026-12-12-windows-gpu-tdr-egl-context-lost.md](2026-12-12-windows-gpu-tdr-egl-context-lost.md) | A GPU driver reset removed ANGLE's D3D11 device; Flutter 3.35.5 never recreates a lost EGL context, leaving a frozen window. The runner now restarts on a silent external-texture raster heartbeat. | Changing the Windows texture handler, `mark_frame_available`, or the runner watchdog. |
 
 ## Rules that came from these notes
 
@@ -27,6 +28,8 @@ Read the linked note before changing the corresponding path.
 - Do not trust model data at the renderer boundary; validate or clean it first.
 - Do not replace a wgpu device without discarding resources bound to the old
   device and reloading the model.
+- Do not assume the Flutter engine recovers from a lost EGL context; keep the
+  Windows raster-heartbeat watchdog and its restart path.
 - Do not treat a green GPU-less CI run as rendering coverage.
 
 If a note becomes obsolete, replace it with a current note rather than deleting

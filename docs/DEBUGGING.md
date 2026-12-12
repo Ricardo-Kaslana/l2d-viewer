@@ -116,6 +116,47 @@ composition timing and the model flickers, check the copy ordering and the
 `FrameEvent.updated` wait. See
 `docs/postmortem/2026-07-21-viewer-hover-flicker.md`.
 
+### Viewer freezes after a GPU reset (EGL context lost)
+
+Signature (repeats every frame while Dart and the message loop keep running):
+
+```text
+EGL Error: Context Lost (12302) in .../egl/surface.cc:52
+EGL Error: Context Lost (12302) in .../egl/context.cc:33
+Could not make the context current to acquire the frame.
+```
+
+This is a GPU driver reset (TDR), not a shared-texture bug. Flutter 3.35.5
+never recreates a lost ANGLE EGL context, so the window can no longer present.
+Confirm the reset in the System/Application logs:
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='nvlddmkm'} |
+  Select-Object -First 10 TimeCreated, Id, Message
+Get-WinEvent -FilterHashtable @{LogName='Application'} |
+  Where-Object Message -match 'LiveKernelEvent' |
+  Select-Object -First 10 TimeCreated, Message
+```
+
+`nvlddmkm` event 153 plus a `LiveKernelEvent` with `P1=141` and
+`LKD_0x141_Tdr:6_IMAGE_...` is a driver watchdog reset.
+
+The Windows runner handles the permanent context loss itself: while the Viewer
+is marking frames, `ObtainDescriptor` (raster thread) is the heartbeat. If it
+is silent for 10 seconds while marks keep flowing, the runner treats the
+context as lost, spawns a fresh instance (`--gpu-context-lost-restart`), and
+exits the frozen process. A second loss within 3 minutes of that restart shows
+a native MessageBox instead of restarting again.
+
+- `L2D_GPU_WATCHDOG_DEBUG=1` logs the raster heartbeat age once per second.
+- `L2D_FAKE_RASTER_STALL=1` forces the lost-context path after 10 seconds so
+  the restart can be exercised without causing a real TDR. The variable is
+  removed before the restarted process is spawned.
+- Under `flutter run`, the watchdog restart ends the debug session; the new
+  process runs detached. Use the release build for a realistic check.
+
+See `docs/postmortem/2026-12-12-windows-gpu-tdr-egl-context-lost.md`.
+
 ## Android build and device checks
 
 Set `ANDROID_NDK_HOME` and build:

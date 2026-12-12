@@ -11,6 +11,7 @@
 | Area | Status | Evidence and boundaries |
 | --- | --- | --- |
 | Windows render path | Working | Rust/wgpu renders to a D3D12 shared texture and Flutter displays it via `Texture`. Manually verified on a discrete NVIDIA GPU. |
+| GPU-reset recovery (Windows) | Working | Flutter 3.35.5 cannot recreate a lost ANGLE EGL context after a GPU driver reset (TDR). The runner samples `ObtainDescriptor` as a raster heartbeat and restarts the app after 10 silent seconds while frames are marked; a second loss within 3 minutes prompts instead of looping. Restart path verified with the `L2D_FAKE_RASTER_STALL` hook; a real TDR was not forced. See `docs/postmortem/2026-12-12-windows-gpu-tdr-egl-context-lost.md`. |
 | Android render path | Working | wgpu Vulkan renders to a Flutter `SurfaceTexture` via `ANativeWindow`. Manually verified on a Mali GPU / Android 10 device. |
 | Rust model runtime | Working | Cubism-compatible parsing, motions, physics, clipping masks, and pose handling use the vendored Mocari 0.4.2 patch set (nine patches). The asset-gated gate ran on 2026-12-11 against a 248-model library: eight ignored host tests pass and every model loads. The upgrade itself was verified model-less, and manual GPU/Android checks remain pending. |
 | Render pipeline | Working | Mask pass runs before the model; offscreen layers composite inside Mocari's `WgpuModelRenderer`; drawable vertices upload once per frame through one batched buffer write; one copy into the shared texture preserves the ANGLE sampling invariant. |
@@ -63,6 +64,9 @@ cargo run -p mocari_host --release --example sweep_models
 
 ## Known gaps
 
+- Flutter 3.35.5 has no EGL context-loss recovery or notification; the Windows
+  runner restarts the app instead. Revisit when upgrading Flutter
+  (flutter/flutter#190383, flutter/flutter#198127).
 - No automated Windows 60fps long-run, resize cycle, or hover-flicker check.
 - No automated Android rotation/pause-resume stress or release-signing check.
 - No bundled model or redistributable sample model, so GPU, real-model, and

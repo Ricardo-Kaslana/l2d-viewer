@@ -71,6 +71,12 @@ paths.
 - Clear `stage`/`offscreen_texture` when replacing the wgpu device on Android.
 - Keep frame-loop lifecycle operations on `_lifecycleChain`; use `_xxxInner`
   inside the chain.
+- Keep the Windows raster-heartbeat watchdog: `ObtainDescriptor` samples and
+  `mark_frame_available` liveness detect a permanently lost EGL context after a
+  GPU driver reset. Ten silent seconds restart the process; keep the
+  restart-loop guard and the `L2D_FAKE_RASTER_STALL` / `L2D_GPU_WATCHDOG_DEBUG`
+  test hooks. See
+  `docs/postmortem/2026-12-12-windows-gpu-tdr-egl-context-lost.md`.
 - Do not reintroduce the removed `poc/render_loop.rs` or built-in model
   extraction.
 

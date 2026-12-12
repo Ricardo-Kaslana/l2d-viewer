@@ -3,6 +3,8 @@
 
 #include <d3d11_1.h>
 #include <flutter/texture_registrar.h>
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <cstdint>
@@ -49,6 +51,42 @@ class TextureHandler {
   // Release the D3D11 texture (but keep the device).
   void ReleaseTexture();
 
+  // --- Raster-thread heartbeat ------------------------------------------
+  //
+  // `ObtainDescriptor` runs on Flutter's raster thread every time the
+  // registered external texture is composited. After a GPU driver reset
+  // (TDR) ANGLE's EGL context is permanently lost; Flutter 3.35.5 then fails
+  // `eglMakeCurrent` on every frame and never recreates the context
+  // (flutter/flutter#190383, flutter/flutter#198127). The Rust frame loop
+  // keeps producing shared textures and Dart keeps calling
+  // `mark_frame_available`, but the raster thread never samples the texture
+  // again. The runner combines these two signals to detect that state and
+  // restarts the app instead of leaving a frozen window behind.
+  //
+  // All three methods may only be called from the platform thread (the
+  // method-channel handler / Win32 message loop). The raster thread only
+  // writes `last_raster_sample_ns_`.
+  //
+  // Returns true when a texture has been registered for at least |threshold|
+  // and the raster thread has not sampled it for |threshold| (or never
+  // sampled it at all). The caller must only invoke this while frames are
+  // actively being marked and the window is visible.
+  bool RasterStalledFor(std::chrono::steady_clock::duration threshold) const;
+
+  // Restart the stall clock without touching registration state. Called
+  // after the window becomes visible again or the machine resumes from
+  // sleep, where the raster thread is legitimately paused.
+  void ResetRasterWatchdog();
+
+  // Seconds since the raster thread last sampled the texture, or -1 when it
+  // has never sampled the currently registered texture. Diagnostics only.
+  double SecondsSinceLastRasterSample() const;
+
+  // Returns true when a texture has been registered for at least |threshold|.
+  // Used by the manual fake-stall test hook; not part of the recovery logic.
+  bool RasterWatchdogArmedFor(
+      std::chrono::steady_clock::duration threshold) const;
+
  private:
   // D3D11 Device1. Retained for diagnostic purposes (adapter LUID
   // comparison vs. the D3D12 device on the Rust side) and as a
@@ -91,6 +129,18 @@ class TextureHandler {
   // Internal callback that provides the surface descriptor to Flutter.
   const FlutterDesktopGpuSurfaceDescriptor* ObtainDescriptor(size_t width,
                                                              size_t height);
+
+  // Steady-clock nanoseconds for the raster watchdog heartbeats.
+  static int64_t SteadyNowNs();
+
+  // Set when a *new* Flutter texture id is minted in RegisterWithFlutter;
+  // cleared in UnregisterFromFlutter/ReleaseTexture. All writes happen on
+  // the platform thread; atomic keeps the heartbeat lock-free for the read
+  // path in the mark handler.
+  std::atomic<int64_t> registered_at_ns_{0};
+  // Written by ObtainDescriptor on the raster thread, read on the platform
+  // thread. 0 means "not sampled since registration".
+  std::atomic<int64_t> last_raster_sample_ns_{0};
 };
 
 #endif  // TEXTURE_HANDLER_H_

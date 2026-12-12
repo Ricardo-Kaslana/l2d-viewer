@@ -79,6 +79,16 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Fixed
 
+- A Windows GPU driver reset (TDR) no longer leaves the Viewer permanently
+  frozen. Flutter 3.35.5 cannot recreate a lost ANGLE EGL context, so after the
+  driver reset every frame failed `eglMakeCurrent` while Dart and the message
+  loop kept running. The Windows runner now watches the external-texture raster
+  heartbeat: ten seconds without a sample while frames are still being marked
+  restarts the app (the model selection is persisted), and a second loss within
+  three minutes of that restart shows a native message instead of looping.
+  Minimized, cloaked, and sleep-resumed windows reset the watchdog so they do
+  not false-trigger. See
+  `docs/postmortem/2026-12-12-windows-gpu-tdr-egl-context-lost.md`.
 - Changing motions no longer makes a limb vanish for a moment. Mocari resolved a
   motion's fade times from a top-level `FadeInTime`/`FadeOutTime` pair, but a
   `motion3.json` v3 file declares both inside `Meta`, so every motion silently
