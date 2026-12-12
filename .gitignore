@@ -49,3 +49,6 @@ docs/BUILD_THIS_MACHINE.md
 
 # Local config is machine-specific; test-models.example.json documents the shape.
 **/test-models.json
+
+# Local security scan artifacts.
+/.security/
