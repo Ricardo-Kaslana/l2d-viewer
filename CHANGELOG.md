@@ -9,6 +9,15 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Added
 
+- The Viewer now plays the model's own expressions. Every
+  `FileReferences.Expressions` entry in the `*.model3.json` is loaded with the
+  model and listed in a new **Expressions** tab (desktop also gets an
+  **Expressions** button; the phone control bar a **Faces** button). Starting
+  one keeps it applied over the motion pose until another expression replaces
+  it or **Clear expression** fades it out, and **Shift+1..9** triggers
+  expressions 1-9 by index. Missing, malformed, oversized, or out-of-directory
+  expression files are skipped with a log warning instead of failing the model.
+  Manual parameter pins still win over an expression.
 - The Viewer can import user-supplied `*.motion3.json` files into a
   per-model, app-private motion library. Imported motions are validated,
   stored outside the model directory, persist across restarts, and can be

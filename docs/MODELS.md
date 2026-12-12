@@ -26,13 +26,25 @@ my-model/
 ├── my-model.physics3.json
 ├── textures/
 │   └── texture_00.png
-└── motions/
-    └── idle.motion3.json
+├── motions/
+│   └── idle.motion3.json
+└── expressions/
+    └── smile.exp3.json
 ```
 
 `LocalModelRepo` also accepts an optional `manifest.json` using the
 `live2d-viewer.manifest/v1` schema. The standard Cubism model3 file is usually
 enough. The two formats are not interchangeable.
+
+Expressions are the model's own: the Viewer loads every entry in
+`FileReferences.Expressions` (`Name` plus the relative `File` path) when the
+model loads and offers them in the **Expressions** tab. Files that are missing,
+malformed, larger than 1 MiB, or addressed outside the model directory are
+skipped with a log warning; the model still loads. Entries past the first 1024
+are ignored the same way. The `expression` array in
+`manifest.json` is accepted for schema compatibility but the running model is
+driven by the model3 list, and expression files cannot be imported separately
+the way motions can.
 
 ## Adding a local model
 

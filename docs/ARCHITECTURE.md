@@ -25,9 +25,9 @@ bridge moves control calls and frame events across the boundary.
 3. Rust validates textures before handing the model to Mocari, builds GPU
    resources, and starts the platform frame loop.
 4. Each tick runs Mocari's `ModelAnimator` (reset to defaults, motions,
-   blink/breath/look-at, overrides, physics, pose, mesh rebuild), draws the
-   model (masks, offscreen layers, and the model pass are encoded by Mocari's
-   model renderer), then presents or copies the frame.
+   blink, expressions, breath/look-at, overrides, physics, pose, mesh rebuild),
+   draws the model (masks, offscreen layers, and the model pass are encoded by
+   Mocari's model renderer), then presents or copies the frame.
 5. Flutter receives a `FrameEvent.updated` with a texture id/handle and paints
    it with `Texture`.
 
@@ -66,6 +66,14 @@ model through Mocari's override hook, not by writing parameter values:
   is why a pinned parameter holds across frames while the rest of the model
   keeps blinking, breathing, and following the pointer, and why physics still
   sees the pinned value as input.
+- Expressions follow the same pipeline: `render::expressions` loads every
+  `FileReferences.Expressions` entry at model load (1 MiB cap, relative paths
+  only, bad entries skipped with a warning), `RendererHandle.play_expression`
+  hands the parsed data to Mocari's `ExpressionManager`, and the animator ticks
+  and applies it after blink and before breath/look-at. Each frame re-evaluates
+  the active expression over the motion pose, so a manual parameter pin still
+  wins; the manager fades a replaced expression out over the `FadeOutTime` its
+  file declares. Model load replaces the cache, so the selection resets.
 - Each motion plays with the fade times its own file declares
   (`Meta.FadeInTime`/`Meta.FadeOutTime`, vendored patch `0009`); only a file that
   declares neither falls back to Mocari's one-second default. Azur Lane motions

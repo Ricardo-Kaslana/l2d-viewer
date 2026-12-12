@@ -13,6 +13,9 @@ class ModelInfo {
   final int version;
   final List<String> motionGroups;
 
+  /// Expression names declared by the model's `model3.json`, in file order.
+  final List<String> expressions;
+
   /// Subset of `motion_groups` that came from the app-private motion
   /// library. The Viewer uses this to decorate imported rows and offer
   /// rename/delete actions.
@@ -21,12 +24,16 @@ class ModelInfo {
   const ModelInfo({
     required this.version,
     required this.motionGroups,
+    required this.expressions,
     required this.importedMotionGroups,
   });
 
   @override
   int get hashCode =>
-      version.hashCode ^ motionGroups.hashCode ^ importedMotionGroups.hashCode;
+      version.hashCode ^
+      motionGroups.hashCode ^
+      expressions.hashCode ^
+      importedMotionGroups.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -35,6 +42,7 @@ class ModelInfo {
           runtimeType == other.runtimeType &&
           version == other.version &&
           motionGroups == other.motionGroups &&
+          expressions == other.expressions &&
           importedMotionGroups == other.importedMotionGroups;
 }
 

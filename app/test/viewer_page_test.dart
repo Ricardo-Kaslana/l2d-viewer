@@ -22,6 +22,7 @@ import 'support/empty_motion_library_repository.dart';
 class _FakeRendererApi implements RendererApi {
   _FakeRendererApi({
     this.motionGroups = const [],
+    this.expressions = const [],
     this.loadCompleter,
     this.shouldThrow = false,
     this.frameEvents = const [],
@@ -29,8 +30,18 @@ class _FakeRendererApi implements RendererApi {
   });
 
   List<String> motionGroups;
+  List<String> expressions;
   Completer<void>? loadCompleter;
   bool shouldThrow;
+
+  /// Expressions the viewer asked the fake to start, in call order.
+  final List<String> playedExpressions = [];
+
+  /// Number of clear-expression calls.
+  int clearExpressionCalls = 0;
+
+  /// Motion groups the viewer asked the fake to trigger, in call order.
+  final List<String> triggeredMotions = [];
 
   /// When `true`, the fake frame stream stays open after emitting
   /// [frameEvents], keeping `isFrameLoopRunning` true (needed to assert
@@ -61,6 +72,7 @@ class _FakeRendererApi implements RendererApi {
     return ModelLoadResult(
       motionGroups: [...motionGroups, ...importedNames],
       importedMotionGroups: importedNames,
+      expressions: expressions,
     );
   }
 
@@ -84,6 +96,17 @@ class _FakeRendererApi implements RendererApi {
     if (triggerMotionError != null) {
       throw triggerMotionError!;
     }
+    triggeredMotions.add(group);
+  }
+
+  @override
+  Future<void> playExpression(String name) async {
+    playedExpressions.add(name);
+  }
+
+  @override
+  Future<void> clearExpressions() async {
+    clearExpressionCalls++;
   }
 
   /// When non-null, [triggerMotion] throws this error. Used by the F7
@@ -821,6 +844,85 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     },
   );
+
+  testWidgets(
+    'Faces button opens the expression tab and plays through the bridge',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final api = _FakeRendererApi(
+        motionGroups: ['Idle'],
+        expressions: ['Smile', 'Sad'],
+      );
+      await tester.pumpWidget(
+        _harness(
+          rendererApi: api,
+          selectedModelPath: '/models/test/test_model.model3.json',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Faces'), findsOneWidget);
+      // Badge carries the expression count.
+      expect(find.text('2'), findsOneWidget);
+
+      await tester.tap(find.text('Faces'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(Tab, 'Expressions'), findsOneWidget);
+      expect(find.text('Expressions (2)'), findsOneWidget);
+      expect(find.text('Smile'), findsOneWidget);
+      expect(find.text('Sad'), findsOneWidget);
+
+      // Selecting an expression reaches the bridge and closes the sheet.
+      await tester.tap(find.text('Smile'));
+      await tester.pumpAndSettle();
+      expect(api.playedExpressions, ['Smile']);
+      expect(find.text('Expressions (2)'), findsNothing);
+
+      // Reopening shows the active row; the header action clears it.
+      await tester.tap(find.text('Faces'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Clear expression'), findsOneWidget);
+      await tester.tap(find.byTooltip('Clear expression'));
+      await tester.pumpAndSettle();
+      expect(api.clearExpressionCalls, 1);
+
+      // Drain the 4s auto-hide timer armed by the button presses.
+      await tester.pump(const Duration(seconds: 5));
+    },
+  );
+
+  testWidgets('Shift+digit triggers an expression instead of a motion', (
+    tester,
+  ) async {
+    final api = _FakeRendererApi(
+      motionGroups: ['Idle', 'Wave'],
+      expressions: ['Happy', 'Sad'],
+    );
+    await tester.pumpWidget(
+      _harness(
+        rendererApi: api,
+        selectedModelPath: '/models/test/test_model.model3.json',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+
+    expect(api.playedExpressions, ['Sad']);
+    expect(api.triggeredMotions, isEmpty);
+
+    // The unshifted digit still selects a motion group.
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    await tester.pumpAndSettle();
+    expect(api.triggeredMotions, ['Idle']);
+    expect(api.playedExpressions, ['Sad']);
+  });
 
   testWidgets(
     'parameter tab in the control sheet pins a parameter through the bridge',

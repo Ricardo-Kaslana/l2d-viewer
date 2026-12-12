@@ -20,6 +20,7 @@ use mocari::{
 
 use crate::error::{HostError, LoadErrorKind, RenderErrorKind};
 use crate::render::device::{RenderContext, DEFAULT_FORMAT};
+use crate::render::expressions::{load_expressions, LoadedExpression};
 use crate::render::fit::{fit_model_matrix, fit_model_scales, model_bounds};
 use crate::render::gesture::GestureSlot;
 use crate::render::look_at::LookAtSlot;
@@ -102,6 +103,10 @@ pub struct Stage {
     /// Native group index the idle animation resumes from after a triggered
     /// motion ends. `None` when the model ships no motions.
     pub idle_group_index: Option<usize>,
+    /// Expressions declared by the model's `model3.json` and loaded once at
+    /// model load. Playing one clones its parsed data into the animator's
+    /// expression manager, which owns the fade and blend state.
+    pub expressions: Vec<LoadedExpression>,
     pub motion_groups: Vec<MotionGroupCache>,
     pub motion_group_index: usize,
     pub fit_scale_x: f32,
@@ -135,6 +140,8 @@ pub struct MotionGroupCache {
 pub struct ModelInfo {
     pub version: u32,
     pub motion_groups: Vec<String>,
+    /// Expression names declared by the model's `model3.json`, in file order.
+    pub expressions: Vec<String>,
     /// Subset of `motion_groups` that came from the app-private motion
     /// library. The Viewer uses this to decorate imported rows and offer
     /// rename/delete actions.
@@ -289,6 +296,19 @@ impl Live2dRenderer {
             log::warn!("[live2d] load_model: {warning}");
         }
 
+        // Expressions come from the model's own `model3.json`. A broken entry
+        // is skipped with a warning, so one bad expression file cannot fail an
+        // otherwise loadable model (same policy as the motion groups).
+        let loaded_expressions = load_expressions(rt.model(), base);
+        for warning in &loaded_expressions.warnings {
+            log::warn!("[live2d] load_model: {warning}");
+        }
+        let expressions = loaded_expressions.expressions;
+        let expression_names = expressions
+            .iter()
+            .map(|expression| expression.name().to_string())
+            .collect();
+
         let motion_group_index = motion_groups[..native_group_count]
             .iter()
             .position(|g| g.name == "idle")
@@ -328,6 +348,7 @@ impl Live2dRenderer {
             fit_matrix: fit,
             animator,
             idle_group_index,
+            expressions,
             motion_groups,
             motion_group_index,
             fit_scale_x: fit.scale_x(),
@@ -356,6 +377,7 @@ impl Live2dRenderer {
         Ok(ModelInfo {
             version,
             motion_groups: motion_group_names,
+            expressions: expression_names,
             imported_motion_groups: imported_group_names,
         })
     }
@@ -457,6 +479,38 @@ impl Live2dRenderer {
                 .motions
                 .play(MotionPlayer::new(motion), MotionPriority::Normal);
         }
+    }
+
+    /// Start the named expression.
+    ///
+    /// Unknown names are ignored with a warning: a caller can hold a stale
+    /// selection across a model reload, and that must not fail the request.
+    /// The expression manager fades out whatever is active and blends the new
+    /// one in over the fade times its file declares.
+    pub fn play_expression(&mut self, name: &str) {
+        let Some(stage) = self.stage.as_mut() else {
+            return;
+        };
+        let Some(expression) = stage
+            .expressions
+            .iter()
+            .find(|expression| expression.name() == name)
+        else {
+            log::warn!("[live2d] play_expression: unknown expression `{name}`");
+            return;
+        };
+        stage
+            .animator
+            .expressions
+            .play(expression.expression().clone());
+    }
+
+    /// Fade out every active expression.
+    pub fn clear_expressions(&mut self) {
+        let Some(stage) = self.stage.as_mut() else {
+            return;
+        };
+        stage.animator.expressions.stop_all();
     }
 
     /// Cycle to the next motion file / group, exactly like a left-click in the

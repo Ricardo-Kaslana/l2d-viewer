@@ -35,6 +35,9 @@ abstract class RendererHandle implements RustOpaqueInterface {
     required int height,
   });
 
+  /// Fade out every active expression, returning the model to its motion pose.
+  Future<void> clearExpressions();
+
   /// Return the gaze to the surface centre. Used when the pointer leaves the
   /// render surface, where there is no position to normalize.
   Future<void> clearLookAt();
@@ -98,6 +101,14 @@ abstract class RendererHandle implements RustOpaqueInterface {
   Future<void> panEnd();
 
   Future<void> panStart();
+
+  /// Start a named expression declared by the loaded model's `model3.json`.
+  ///
+  /// Unknown names are ignored, so a stale selection cannot fail the call.
+  /// The expression stays applied until another one starts or
+  /// [`Self::clear_expressions`] fades it out; it is re-evaluated on top of
+  /// the current motion pose every frame.
+  Future<void> playExpression({required String name});
 
   /// Render the current frame to the off-screen shared D3D12 texture.
   ///

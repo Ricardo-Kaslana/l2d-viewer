@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../bridge/immersive_channel.dart';
 import '../bridge/texture_android_channel.dart';
 import '../data/settings_repo.dart';
+import '../features/viewer/expression_panel.dart';
 import '../features/viewer/motion_import_flow.dart';
 import '../features/viewer/motion_panel.dart';
 import '../features/viewer/parameter_panel.dart';
@@ -38,6 +39,7 @@ const List<(String, String)> _viewerShortcutHelp = [
   ('Arrow keys', 'Pan (hold Shift for larger steps)'),
   ('T', 'Tap gesture'),
   ('1-9', 'Trigger motion group 1-9'),
+  ('Shift+1-9', 'Trigger expression 1-9'),
   ('F', 'Toggle the FPS overlay'),
   ('H', 'Hide / restore the UI (fullscreen)'),
   ('F11', 'Toggle fullscreen'),
@@ -440,12 +442,17 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
         final notifier = ref.read(rendererProvider.notifier);
         final key = event.logicalKey;
 
-        // Digit and numpad keys trigger motion groups directly. Repeat
-        // events are swallowed so holding a digit cannot retrigger it.
+        // Digit and numpad keys trigger motion groups directly; Shift selects
+        // an expression instead. Repeat events are swallowed so holding a
+        // digit cannot retrigger it.
         final motionIndex = _motionKeys.indexOf(key);
         if (motionIndex >= 0) {
           if (!repeated) {
-            _triggerMotionByIndex(motionIndex % 9);
+            if (HardwareKeyboard.instance.isShiftPressed) {
+              _triggerExpressionByIndex(motionIndex % 9);
+            } else {
+              _triggerMotionByIndex(motionIndex % 9);
+            }
           }
           return KeyEventResult.handled;
         }
@@ -742,8 +749,9 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
         ),
       ),
       padding: EdgeInsets.fromLTRB(8, 36, 8, 10 + bottomPad),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      child: Wrap(
+        alignment: WrapAlignment.spaceEvenly,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           _controlButton(
             icon: Icons.restart_alt,
@@ -770,6 +778,14 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
             label: 'Motions',
             badge: groups.isNotEmpty ? groups.length : null,
             onPressed: hasModel ? () => press(_showMotionSheet) : null,
+          ),
+          _controlButton(
+            icon: Icons.sentiment_satisfied_alt,
+            label: 'Faces',
+            badge: renderer.expressions.isNotEmpty
+                ? renderer.expressions.length
+                : null,
+            onPressed: hasModel ? () => press(_showExpressionSheet) : null,
           ),
         ],
       ),
@@ -802,7 +818,7 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
   }) {
     final enabled = onPressed != null;
     return SizedBox(
-      width: 64,
+      width: 56,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -881,6 +897,11 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
 
   /// Parameter panel sheet, opened directly on the Parameters tab.
   void _showParameterSheet() {
+    _showControlSheet(context, ref, initialTab: 2);
+  }
+
+  /// Expression picker sheet, opened directly on the Expressions tab.
+  void _showExpressionSheet() {
     _showControlSheet(context, ref, initialTab: 1);
   }
 
@@ -1060,6 +1081,15 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
     ref.read(rendererProvider.notifier).triggerMotion(groups[index]);
   }
 
+  /// Shift+digit: start the model's expression at [index].
+  void _triggerExpressionByIndex(int index) {
+    final renderer = ref.read(rendererProvider);
+    if (!renderer.isModelLoaded) return;
+    final expressions = renderer.expressions;
+    if (index < 0 || index >= expressions.length) return;
+    ref.read(rendererProvider.notifier).playExpression(expressions[index]);
+  }
+
   void _panByKeyboard(double dx, double dy) {
     if (!ref.read(rendererProvider).isModelLoaded) return;
     final step = HardwareKeyboard.instance.isShiftPressed ? 120.0 : 30.0;
@@ -1223,6 +1253,16 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
                 onPressed: hasModel ? _showParameterSheet : null,
                 icon: const Icon(Icons.tune),
                 label: const Text('Parameters'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: hasModel ? _showExpressionSheet : null,
+                icon: const Icon(Icons.sentiment_satisfied_alt),
+                label: Text(
+                  renderer.expressions.isEmpty
+                      ? 'Expressions'
+                      : 'Expressions (${renderer.expressions.length})',
+                ),
               ),
               if (onHideUi != null) ...[
                 const SizedBox(height: 12),
@@ -1496,6 +1536,15 @@ class _LandscapeImmersiveViewerState
             badge: groups.isNotEmpty ? groups.length : null,
             onPressed: hasModel ? () => press(_showMotionSheet) : null,
           ),
+          _sideButton(
+            context: context,
+            icon: Icons.sentiment_satisfied_alt,
+            tooltip: 'Expressions',
+            badge: renderer.expressions.isNotEmpty
+                ? renderer.expressions.length
+                : null,
+            onPressed: hasModel ? () => press(_showExpressionSheet) : null,
+          ),
         ],
       ),
     );
@@ -1593,11 +1642,16 @@ class _LandscapeImmersiveViewerState
   void _showMotionSheet() {
     _showControlSheet(context, ref);
   }
+
+  /// Expression picker sheet, opened directly on the Expressions tab.
+  void _showExpressionSheet() {
+    _showControlSheet(context, ref, initialTab: 1);
+  }
 }
 
 /// Control sheet shared by the portrait viewer, the landscape immersive
-/// viewer, and the desktop overlay panel: a motion picker and the manual
-/// parameter panel behind one entry point.
+/// viewer, and the desktop overlay panel: the motion picker, the model's
+/// expressions, and the manual parameter panel behind one entry point.
 ///
 /// The sheet rebuilds from [rendererProvider] instead of taking a state
 /// snapshot, so the parameter list appears once the fetch kicked off below
@@ -1617,7 +1671,7 @@ void _showControlSheet(
     isScrollControlled: true,
     builder: (sheetContext) {
       return DefaultTabController(
-        length: 2,
+        length: 3,
         initialIndex: initialTab,
         child: Padding(
           // Keep the sheet above the soft keyboard while the filter field is
@@ -1634,6 +1688,7 @@ void _showControlSheet(
                   const TabBar(
                     tabs: [
                       Tab(text: 'Motions'),
+                      Tab(text: 'Expressions'),
                       Tab(text: 'Parameters'),
                     ],
                   ),
@@ -1700,6 +1755,27 @@ void _showControlSheet(
                                     currentName: name,
                                   ),
                                 );
+                              },
+                            ),
+                            ExpressionPanel(
+                              expressions: current.expressions,
+                              active: current.activeExpression,
+                              scrollable: true,
+                              expand: true,
+                              emptyMessage: current.isModelLoaded
+                                  ? 'This model has no expressions.'
+                                  : 'Load a model to see its expressions.',
+                              onSelect: (name) {
+                                tabRef
+                                    .read(rendererProvider.notifier)
+                                    .playExpression(name);
+                                Navigator.of(sheetContext).pop();
+                              },
+                              onClear: () {
+                                tabRef
+                                    .read(rendererProvider.notifier)
+                                    .clearExpressions();
+                                Navigator.of(sheetContext).pop();
                               },
                             ),
                             ParameterPanel(

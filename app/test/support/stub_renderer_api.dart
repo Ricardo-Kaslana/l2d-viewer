@@ -28,6 +28,12 @@ class StubRendererApi implements RendererApi {
   Future<void> triggerMotion(String group) async {}
 
   @override
+  Future<void> playExpression(String name) async {}
+
+  @override
+  Future<void> clearExpressions() async {}
+
+  @override
   Future<void> resetGesture() async {}
 
   @override

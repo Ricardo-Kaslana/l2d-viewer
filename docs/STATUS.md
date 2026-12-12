@@ -16,9 +16,10 @@
 | Render pipeline | Working | Mask pass runs before the model; offscreen layers composite inside Mocari's `WgpuModelRenderer`; drawable vertices upload once per frame through one batched buffer write; one copy into the shared texture preserves the ANGLE sampling invariant. |
 | Zoom / pan / reset | Working | Viewer gestures and `render_poc` share fit/gesture math. Wheel zoom, drag pan, reset, keyboard shortcuts. |
 | Pointer-driven gaze | Working | Hovering or dragging on the render surface aims the head and eyes through `LookAt::set_target`, eased and clamped to Mocari's look-at space (`[-1, 1]`, mapped by the default binding to ±30° head angles and ±1 eye-ball offsets). Coordinates are normalized against the surface, so resize, zoom, and pan do not skew the target; leaving the surface or losing focus recentres it, and touch keeps the last gaze after release. |
-| Viewer shortcuts | Working (desktop) | Reset, zoom, arrow pan, tap, motion groups 1-9, FPS, no-UI, fullscreen, and an F1 help dialog. Hardware keyboards on Android are not a tested target. |
+| Viewer shortcuts | Working (desktop) | Reset, zoom, arrow pan, tap, motion groups 1-9, expressions 1-9 (Shift+digit), FPS, no-UI, fullscreen, and an F1 help dialog. Hardware keyboards on Android are not a tested target. |
 | Motion selection | Working | Motion groups are exposed through FRB; the Viewer lists and triggers groups. Playback uses Mocari's `MotionManager` (priority + per-motion fade) and the idle group resumes after a triggered motion finishes. Each motion is played with the fade times its file declares (`Meta.FadeInTime`/`Meta.FadeOutTime`, vendored patch `0009`), so a motion authored as an instant cut is not dissolved through poses the artist never keyed; fades blend from the pose on screen and a motion change keeps the channels the incoming motion does not drive (vendored patch `0007`). |
-| Idle animation | Working | Mocari's `ModelAnimator` runs eye-blink, breathing, look-at, and physics every frame. Expressions are parsed by the crate and the animator can play them, but the Viewer starts none (no expression UI); lip sync has no audio input yet. |
+| Idle animation | Working | Mocari's `ModelAnimator` runs eye-blink, breathing, look-at, and physics every frame; lip sync has no audio input yet. |
+| Expressions | Working (visual confirmation pending) | The host loads every `FileReferences.Expressions` entry when a model loads, caps each file at 1 MiB, rejects absolute and parent-directory paths, and skips missing/malformed entries with a warning instead of failing the model (`render::expressions`). The Viewer lists them in the control sheet's **Expressions** tab (desktop **Expressions** button, phone **Faces** button, landscape rail button) and triggers expression 1-9 with Shift+digit. A started expression stays applied over the motion pose, re-evaluated every frame, until another one replaces it or **Clear expression** fades it out; manual parameter pins still win because overrides apply after the expression. The selection is not persisted, a model reload clears it, and expression files cannot be imported separately. Parsing, loading, blend, and manager behavior are unit-tested; the rendered crossfade still needs a human pass on a licensed model. |
 | Parameter panel | Working (visual confirmation pending) | The control sheet lists every parameter with its model range, current value, and effective repeat flag. Sliders pin a parameter through Mocari's override hook, which survives the animator's per-frame reset (overrides apply after the controllers and before physics). The row menu sets a per-parameter repeat override or returns it to the model default; pins, repeat overrides, and the model-wide repeat mode are released by "reset all", and rows are disabled while that clear is in flight. The override round trip runs against a licensed model in the ignored suite; confirming the visual result under blink, gaze, and physics is still manual. |
 | Model compatibility | Working (local corpus) | 248 of 248 models in a local model library load and render offscreen frames (`cargo run -p mocari_host --release --example sweep_models`, 2026-12-11). The single gap, a degenerate glue entry, is fixed by vendored patch `0006`. Other libraries and paid samples are untested. |
 | Local real-model testing | Working | Ignored tests resolve a licensed model from a git-ignored `test-models.json` (`directory`, optional `model`/`stress`) or from `L2D_TEST_MODEL` / `L2D_STRESS_MODELS`. `--example test_models` prints the resolved paths and `--example sweep_models` checks a whole library. |
@@ -67,6 +68,11 @@ cargo run -p mocari_host --release --example sweep_models
   device coverage stays manual.
 - The parameter panel and the pointer-driven gaze still need a human visual
   pass in the app (pins under blink, gaze, and physics; gaze feel).
+- Expression playback and the expression-to-motion crossfade were verified at
+  the unit and widget level only; a human visual pass on a licensed model under
+  blink, gaze, and physics is still pending. Expression files are only read from
+  `model3.json`, and Shift+1-9 needs a hardware keyboard, which Android has not
+  been tested with.
 - Pointer gaze is normalized against the render surface, matching Mocari's
   example, not the fitted model rectangle: when zoomed in, the model edge
   saturates before the surface edge. Revisit if that aiming model feels wrong.
@@ -101,8 +107,9 @@ cargo run -p mocari_host --release --example sweep_models
 ## Next milestones
 
 1. Human verification pass with a licensed model on Windows (D3D12) and Android
-   (Vulkan): parameter pins, pointer gaze, offscreen compositing, resize and
-   frame pacing. Record it before the next tag.
+   (Vulkan): parameter pins, pointer gaze, expressions and their crossfade,
+   offscreen compositing, resize and frame pacing. Record it before the next
+   tag.
 2. Lip sync and motion events: feed audio amplitude and consume start/finish and
    user-data cues.
 3. Upstream the Mocari behavior fixes (`0005`, `0006`) or keep the audited patch

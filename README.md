@@ -59,7 +59,7 @@ The application ships without models; see
 ## What it does
 
 - Loads standard Cubism `*.model3.json` models, `.moc3` data, textures,
-  motions, and physics.
+  motions, expressions, and physics.
 - Renders with a native Rust/wgpu pipeline through Mocari's renderer,
   preserving clipping-mask passes, offscreen compositing, and draw order.
 - Windows: renders into a D3D12 shared texture and displays it in Flutter
@@ -72,7 +72,8 @@ The application ships without models; see
 - Persists settings, remembers the last model, and supports zoom, pan, full
   screen, a fullscreen no-UI mode, pointer-driven gaze, a per-parameter panel
   with manual pins and repeat overrides, motion selection, motion import from
-  local `*.motion3.json` files, and a configurable FPS cap.
+  local `*.motion3.json` files, the model's own expressions with a clear action,
+  and a configurable FPS cap.
 - Ships with no Live2D model assets. You bring a model you are licensed to use.
 
 ## Keyboard shortcuts
@@ -88,6 +89,7 @@ icon in the toolbar) to show the same list in the app.
 | Arrow keys | Pan (hold Shift for larger steps) |
 | `T` | Tap gesture |
 | `1`-`9` | Trigger motion group 1-9 |
+| `Shift`+`1`-`9` | Trigger expression 1-9 |
 | `F` | Toggle the FPS overlay |
 | `H` | Hide or restore the UI in fullscreen |
 | `F11` | Toggle fullscreen |
@@ -291,6 +293,9 @@ design/icon/                 Icon source and generators
 
 - No audio playback.
 - Hit-testing exists in the Rust library but is not wired to Flutter input.
+- Expressions come only from the model's own `model3.json`; they cannot be
+  imported or edited like motions, and the selected expression is not persisted
+  across restarts.
 - No Google Play submission or store-ready release signing. Release signing is
   optional and read from `app/android/key.properties`.
 - Without signing secrets, release workflows produce debug-signed APKs. Android

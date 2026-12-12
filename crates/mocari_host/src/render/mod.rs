@@ -1,4 +1,5 @@
 pub mod device;
+pub mod expressions;
 pub mod fit;
 pub mod frame_driver;
 pub mod gesture;

@@ -384,6 +384,25 @@ impl RendererHandle {
         Ok(())
     }
 
+    /// Start a named expression declared by the loaded model's `model3.json`.
+    ///
+    /// Unknown names are ignored, so a stale selection cannot fail the call.
+    /// The expression stays applied until another one starts or
+    /// [`Self::clear_expressions`] fades it out; it is re-evaluated on top of
+    /// the current motion pose every frame.
+    pub fn play_expression(&self, name: String) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        renderer.play_expression(&name);
+        Ok(())
+    }
+
+    /// Fade out every active expression, returning the model to its motion pose.
+    pub fn clear_expressions(&self) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        renderer.clear_expressions();
+        Ok(())
+    }
+
     pub fn resize(&self, width: u32, height: u32) -> Result<(), HostError> {
         let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
         renderer.resize(width, height);

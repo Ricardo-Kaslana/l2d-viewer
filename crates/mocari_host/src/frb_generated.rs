@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.9.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1710827488;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 536875460;
 
 // Section: executor
 
@@ -108,6 +108,56 @@ fn wire__crate__frb_api__RendererHandle_attach_surface_impl(
                     })()
                     .await,
                 )
+            }
+        },
+    )
+}
+fn wire__crate__frb_api__RendererHandle_clear_expressions_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "RendererHandle_clear_expressions",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RendererHandle>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, HostError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok =
+                        crate::frb_api::RendererHandle::clear_expressions(&*api_that_guard)?;
+                    Ok(output_ok)
+                })())
             }
         },
     )
@@ -794,6 +844,59 @@ fn wire__crate__frb_api__RendererHandle_pan_start_impl(
                     }
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok = crate::frb_api::RendererHandle::pan_start(&*api_that_guard)?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__frb_api__RendererHandle_play_expression_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "RendererHandle_play_expression",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RendererHandle>,
+            >>::sse_decode(&mut deserializer);
+            let api_name = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, HostError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::frb_api::RendererHandle::play_expression(
+                        &*api_that_guard,
+                        api_name,
+                    )?;
                     Ok(output_ok)
                 })())
             }
@@ -2032,10 +2135,12 @@ impl SseDecode for crate::render::renderer::ModelInfo {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_version = <u32>::sse_decode(deserializer);
         let mut var_motionGroups = <Vec<String>>::sse_decode(deserializer);
+        let mut var_expressions = <Vec<String>>::sse_decode(deserializer);
         let mut var_importedMotionGroups = <Vec<String>>::sse_decode(deserializer);
         return crate::render::renderer::ModelInfo {
             version: var_version,
             motion_groups: var_motionGroups,
+            expressions: var_expressions,
             imported_motion_groups: var_importedMotionGroups,
         };
     }
@@ -2221,162 +2326,174 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        2 => wire__crate__frb_api__RendererHandle_clear_look_at_impl(
+        2 => wire__crate__frb_api__RendererHandle_clear_expressions_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        3 => wire__crate__frb_api__RendererHandle_clear_parameter_override_impl(
+        3 => wire__crate__frb_api__RendererHandle_clear_look_at_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        4 => wire__crate__frb_api__RendererHandle_clear_parameter_overrides_impl(
+        4 => wire__crate__frb_api__RendererHandle_clear_parameter_override_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        5 => wire__crate__frb_api__RendererHandle_clear_parameter_settings_impl(
+        5 => wire__crate__frb_api__RendererHandle_clear_parameter_overrides_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        6 => wire__crate__frb_api__RendererHandle_detach_surface_impl(
+        6 => wire__crate__frb_api__RendererHandle_clear_parameter_settings_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        7 => wire__crate__frb_api__RendererHandle_get_gesture_state_impl(
+        7 => wire__crate__frb_api__RendererHandle_detach_surface_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        8 => wire__crate__frb_api__RendererHandle_get_motion_groups_impl(
+        8 => wire__crate__frb_api__RendererHandle_get_gesture_state_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        9 => wire__crate__frb_api__RendererHandle_get_parameters_impl(
+        9 => wire__crate__frb_api__RendererHandle_get_motion_groups_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        10 => {
+        10 => wire__crate__frb_api__RendererHandle_get_parameters_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        11 => {
             wire__crate__frb_api__RendererHandle_load_model_impl(port, ptr, rust_vec_len, data_len)
         }
-        11 => wire__crate__frb_api__RendererHandle_new_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__frb_api__RendererHandle_new_headless_impl(
+        12 => wire__crate__frb_api__RendererHandle_new_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__frb_api__RendererHandle_new_headless_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        13 => {
+        14 => {
             wire__crate__frb_api__RendererHandle_pan_delta_impl(port, ptr, rust_vec_len, data_len)
         }
-        14 => wire__crate__frb_api__RendererHandle_pan_end_impl(port, ptr, rust_vec_len, data_len),
-        15 => {
+        15 => wire__crate__frb_api__RendererHandle_pan_end_impl(port, ptr, rust_vec_len, data_len),
+        16 => {
             wire__crate__frb_api__RendererHandle_pan_start_impl(port, ptr, rust_vec_len, data_len)
         }
-        16 => wire__crate__frb_api__RendererHandle_render_to_texture_impl(
+        17 => wire__crate__frb_api__RendererHandle_play_expression_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        17 => wire__crate__frb_api__RendererHandle_replace_imported_motions_impl(
+        18 => wire__crate__frb_api__RendererHandle_render_to_texture_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        18 => wire__crate__frb_api__RendererHandle_reset_gesture_impl(
+        19 => wire__crate__frb_api__RendererHandle_replace_imported_motions_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        19 => wire__crate__frb_api__RendererHandle_resize_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__frb_api__RendererHandle_set_clear_color_impl(
+        20 => wire__crate__frb_api__RendererHandle_reset_gesture_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        21 => wire__crate__frb_api__RendererHandle_set_fit_center_impl(
+        21 => wire__crate__frb_api__RendererHandle_resize_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__frb_api__RendererHandle_set_clear_color_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        22 => wire__crate__frb_api__RendererHandle_set_gesture_state_impl(
+        23 => wire__crate__frb_api__RendererHandle_set_fit_center_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        23 => {
+        24 => wire__crate__frb_api__RendererHandle_set_gesture_state_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        25 => {
             wire__crate__frb_api__RendererHandle_set_look_at_impl(port, ptr, rust_vec_len, data_len)
         }
-        24 => wire__crate__frb_api__RendererHandle_set_model_repeat_override_impl(
+        26 => wire__crate__frb_api__RendererHandle_set_model_repeat_override_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        25 => wire__crate__frb_api__RendererHandle_set_parameter_override_impl(
+        27 => wire__crate__frb_api__RendererHandle_set_parameter_override_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        26 => wire__crate__frb_api__RendererHandle_set_parameter_repeat_impl(
+        28 => wire__crate__frb_api__RendererHandle_set_parameter_repeat_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        27 => wire__crate__frb_api__RendererHandle_set_target_fps_impl(
+        29 => wire__crate__frb_api__RendererHandle_set_target_fps_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        28 => wire__crate__frb_api__RendererHandle_set_window_size_impl(
+        30 => wire__crate__frb_api__RendererHandle_set_window_size_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        29 => wire__crate__frb_api__RendererHandle_start_frame_loop_impl(
+        31 => wire__crate__frb_api__RendererHandle_start_frame_loop_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__frb_api__RendererHandle_stop_frame_loop_impl(
+        32 => wire__crate__frb_api__RendererHandle_stop_frame_loop_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        31 => wire__crate__frb_api__RendererHandle_tap_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__frb_api__RendererHandle_trigger_motion_impl(
+        33 => wire__crate__frb_api__RendererHandle_tap_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__frb_api__RendererHandle_trigger_motion_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        33 => wire__crate__frb_api__RendererHandle_zoom_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__frb_api__inspect_motion3_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__frb_api__RendererHandle_zoom_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__frb_api__inspect_motion3_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2501,6 +2618,7 @@ impl flutter_rust_bridge::IntoDart for crate::render::renderer::ModelInfo {
         [
             self.version.into_into_dart().into_dart(),
             self.motion_groups.into_into_dart().into_dart(),
+            self.expressions.into_into_dart().into_dart(),
             self.imported_motion_groups.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -2797,6 +2915,7 @@ impl SseEncode for crate::render::renderer::ModelInfo {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u32>::sse_encode(self.version, serializer);
         <Vec<String>>::sse_encode(self.motion_groups, serializer);
+        <Vec<String>>::sse_encode(self.expressions, serializer);
         <Vec<String>>::sse_encode(self.imported_motion_groups, serializer);
     }
 }

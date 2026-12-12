@@ -54,6 +54,12 @@ class _FakeRendererApi implements RendererApi {
   }
 
   @override
+  Future<void> playExpression(String name) async {}
+
+  @override
+  Future<void> clearExpressions() async {}
+
+  @override
   Future<void> resetGesture() async {
     resetCalls++;
   }

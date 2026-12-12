@@ -53,6 +53,8 @@ class RendererState {
     this.currentModelPath,
     this.motionGroups = const [],
     this.importedMotionGroups = const [],
+    this.expressions = const [],
+    this.activeExpression,
     this.status = RendererStatus.idle,
     this.errorMessage,
     this.textureId,
@@ -73,6 +75,21 @@ class RendererState {
 
   /// Subset of [motionGroups] supplied by the app-private motion library.
   final List<String> importedMotionGroups;
+
+  /// Expression names declared by the loaded model's `model3.json`.
+  ///
+  /// Empty for a model without expressions. The runtime keeps the applied
+  /// expression until another one plays or [activeExpression] is cleared, so
+  /// this is the full menu, not the active state.
+  final List<String> expressions;
+
+  /// Name of the expression the user last started, or `null`.
+  ///
+  /// This is the UI's selection, not a native query: Mocari's expression
+  /// manager blends several players during a crossfade and has no single
+  /// "current" expression while fading. It resets when a model loads because
+  /// the runtime behind it is replaced.
+  final String? activeExpression;
   final RendererStatus status;
   final String? errorMessage;
 
@@ -121,6 +138,9 @@ class RendererState {
     String? currentModelPath,
     List<String>? motionGroups,
     List<String>? importedMotionGroups,
+    List<String>? expressions,
+    String? activeExpression,
+    bool clearActiveExpression = false,
     RendererStatus? status,
     String? errorMessage,
     bool clearError = false,
@@ -143,6 +163,10 @@ class RendererState {
       currentModelPath: currentModelPath ?? this.currentModelPath,
       motionGroups: motionGroups ?? this.motionGroups,
       importedMotionGroups: importedMotionGroups ?? this.importedMotionGroups,
+      expressions: expressions ?? this.expressions,
+      activeExpression: clearActiveExpression
+          ? null
+          : (activeExpression ?? this.activeExpression),
       status: status ?? this.status,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       textureId: clearTextureId ? null : (textureId ?? this.textureId),
@@ -167,9 +191,13 @@ class ModelLoadResult {
   const ModelLoadResult({
     required this.motionGroups,
     this.importedMotionGroups = const [],
+    this.expressions = const [],
   });
   final List<String> motionGroups;
   final List<String> importedMotionGroups;
+
+  /// Expression names declared by the loaded model, in `model3.json` order.
+  final List<String> expressions;
 }
 
 /// Abstract renderer control surface.
@@ -183,6 +211,15 @@ abstract class RendererApi {
     List<MotionGroupInput> importedMotions,
   );
   Future<void> triggerMotion(String group);
+
+  /// Start a model expression by name.
+  ///
+  /// The runtime fades out whatever expression was active and blends the new
+  /// one in. Unknown names are ignored by the host.
+  Future<void> playExpression(String name);
+
+  /// Fade out every active expression.
+  Future<void> clearExpressions();
   Future<void> resetGesture();
   Future<void> tap();
   Future<void> zoom(double factor);
@@ -296,6 +333,7 @@ class FrbRendererApi implements RendererApi {
       return ModelLoadResult(
         motionGroups: info.motionGroups,
         importedMotionGroups: info.importedMotionGroups,
+        expressions: info.expressions,
       );
     } catch (e) {
       debugLog('[renderer] native loadModel failed: ${e.runtimeType}');
@@ -331,6 +369,18 @@ class FrbRendererApi implements RendererApi {
   Future<void> triggerMotion(String group) async {
     final handle = await _getHandle();
     await handle.triggerMotion(group: group);
+  }
+
+  @override
+  Future<void> playExpression(String name) async {
+    final handle = await _getHandle();
+    await handle.playExpression(name: name);
+  }
+
+  @override
+  Future<void> clearExpressions() async {
+    final handle = await _getHandle();
+    await handle.clearExpressions();
   }
 
   @override
@@ -652,6 +702,11 @@ class RendererNotifier extends StateNotifier<RendererState> {
   /// previous model must not publish its list as the new model's parameters.
   int _parametersEpoch = 0;
 
+  /// Bumped when the runtime behind the expression selection changes. A
+  /// play call that started for the previous model must not publish its name
+  /// as the new model's selection.
+  int _expressionEpoch = 0;
+
   /// True while "reset all" clears the runtime. Slider samples that arrive in
   /// that window are dropped: one landing after the clear would re-pin a
   /// parameter the panel has just shown as released.
@@ -794,14 +849,21 @@ class RendererNotifier extends StateNotifier<RendererState> {
       );
       debugLog(
         '[renderer] loadModel: OK, ${result.motionGroups.length} motion groups '
-        '(${result.importedMotionGroups.length} imported)',
+        '(${result.importedMotionGroups.length} imported), '
+        '${result.expressions.length} expressions',
       );
       if (!mounted) return;
+      // The runtime behind the old expression selection is replaced below.
+      _expressionEpoch++;
       state = state.copyWith(
         isModelLoaded: true,
         currentModelPath: path,
         motionGroups: result.motionGroups,
         importedMotionGroups: result.importedMotionGroups,
+        expressions: result.expressions,
+        // The runtime behind the old selection is gone; a selected expression
+        // name from the previous model says nothing about this one.
+        clearActiveExpression: true,
         status: RendererStatus.ready,
         clearError: true,
         // A new model has its own parameters; the old snapshot and any
@@ -900,6 +962,37 @@ class RendererNotifier extends StateNotifier<RendererState> {
         status: RendererStatus.error,
         errorMessage: _rendererErrorText(e),
       );
+    }
+  }
+
+  /// Start the model's expression named [name].
+  ///
+  /// The runtime keeps it applied — re-evaluated over the motion pose every
+  /// frame — until another expression starts or [clearExpressions] runs. A
+  /// failure only logs: an expression is an overlay on a still-rendering
+  /// model, so it must not flip the renderer into its error state.
+  Future<void> playExpression(String name) async {
+    if (!state.isModelLoaded) return;
+    final epoch = ++_expressionEpoch;
+    try {
+      await _api.playExpression(name);
+      if (!mounted || epoch != _expressionEpoch) return;
+      state = state.copyWith(activeExpression: name);
+    } catch (e) {
+      debugLog('[renderer] playExpression failed: ${e.runtimeType}');
+    }
+  }
+
+  /// Fade out the active expression and return to the motion pose.
+  Future<void> clearExpressions() async {
+    if (!state.isModelLoaded) return;
+    final epoch = ++_expressionEpoch;
+    try {
+      await _api.clearExpressions();
+      if (!mounted || epoch != _expressionEpoch) return;
+      state = state.copyWith(clearActiveExpression: true);
+    } catch (e) {
+      debugLog('[renderer] clearExpressions failed: ${e.runtimeType}');
     }
   }
 
