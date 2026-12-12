@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:live2d_viewer/data/settings_repo.dart';
 import 'package:live2d_viewer/pages/viewer_page.dart';
+import 'package:live2d_viewer/providers/expression_library_provider.dart';
 import 'package:live2d_viewer/providers/model_provider.dart';
 import 'package:live2d_viewer/providers/motion_library_provider.dart';
 import 'package:live2d_viewer/providers/renderer_provider.dart';
@@ -17,6 +18,7 @@ import 'package:live2d_viewer/src/rust/render/texture_export.dart';
 import 'package:live2d_viewer/widgets/error_banner.dart';
 
 import 'support/empty_motion_library_repository.dart';
+import 'support/expression_library_repository.dart';
 
 /// Fake [RendererApi] with controllable behavior for viewer page tests.
 class _FakeRendererApi implements RendererApi {
@@ -31,6 +33,7 @@ class _FakeRendererApi implements RendererApi {
 
   List<String> motionGroups;
   List<String> expressions;
+  List<String> importedExpressionNames = const [];
   Completer<void>? loadCompleter;
   bool shouldThrow;
 
@@ -61,6 +64,7 @@ class _FakeRendererApi implements RendererApi {
   Future<ModelLoadResult> loadModel(
     String path, {
     List<MotionGroupInput> importedMotions = const [],
+    List<ExpressionInput> importedExpressions = const [],
   }) async {
     if (loadCompleter != null) {
       await loadCompleter!.future;
@@ -73,6 +77,19 @@ class _FakeRendererApi implements RendererApi {
       motionGroups: [...motionGroups, ...importedNames],
       importedMotionGroups: importedNames,
       expressions: expressions,
+      importedExpressions: importedExpressionNames,
+    );
+  }
+
+  @override
+  Future<ExpressionsResult> replaceImportedExpressions(
+    List<ExpressionInput> importedExpressions,
+  ) async {
+    importedExpressionNames = importedExpressions.map((e) => e.name).toList();
+    return ExpressionsResult(
+      expressions: [...expressions, ...importedExpressionNames],
+      importedExpressions: importedExpressionNames,
+      activeExpression: null,
     );
   }
 
@@ -272,6 +289,9 @@ Widget _harness({
     rendererApiProvider.overrideWith((_) => rendererApi),
     motionLibraryRepoProvider.overrideWith(
       (_) => EmptyMotionLibraryRepository(),
+    ),
+    expressionLibraryRepoProvider.overrideWith(
+      (_) => InMemoryExpressionLibraryRepository(),
     ),
     modelRepositoryProvider.overrideWith((_) => _EmptyModelRepository()),
   ];
@@ -874,6 +894,8 @@ void main() {
       expect(find.text('Expressions (2)'), findsOneWidget);
       expect(find.text('Smile'), findsOneWidget);
       expect(find.text('Sad'), findsOneWidget);
+      // Import action is available for the loaded model.
+      expect(find.byTooltip('Import expressions'), findsOneWidget);
 
       // Selecting an expression reaches the bridge and closes the sheet.
       await tester.tap(find.text('Smile'));

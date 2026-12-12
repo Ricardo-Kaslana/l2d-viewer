@@ -8,6 +8,9 @@ use crate::error::{HostError, RenderErrorKind};
 use crate::frb_generated::StreamSink;
 #[cfg(target_os = "android")]
 use crate::render::device::RenderContext;
+use crate::render::expression_import::{
+    inspect_expression3 as inspect_expression3_bytes, ExpressionFileInfo, ImportedExpression,
+};
 use crate::render::frame_driver::{FrameDriver, FrameEvent};
 use crate::render::gesture::GestureSlot;
 use crate::render::look_at::LookAtSlot;
@@ -15,7 +18,9 @@ use crate::render::motion_import::{
     inspect_motion3 as inspect_motion3_bytes, ImportedMotionGroup, MotionFileInfo,
 };
 use crate::render::parameters::ParameterSnapshot;
-use crate::render::renderer::{Live2dRenderer, ModelInfo, MotionGroupsSnapshot};
+use crate::render::renderer::{
+    ExpressionSnapshot, Live2dRenderer, ModelInfo, MotionGroupsSnapshot,
+};
 use crate::render::texture_export::SharedTextureHandle;
 
 /// Convert an FPS cap into the frame-loop's per-frame interval in
@@ -36,6 +41,13 @@ fn fps_to_frame_micros(fps: u32) -> u32 {
 /// invalid files before anything is written to disk.
 pub fn inspect_motion3(data: Vec<u8>) -> Result<MotionFileInfo, String> {
     inspect_motion3_bytes(&data)
+}
+
+/// Parse a Cubism `exp3.json` payload without modifying the expression library.
+/// Used by the import dialog to show parameter/fade metadata and reject invalid
+/// files before anything is written to disk.
+pub fn inspect_expression3(data: Vec<u8>) -> Result<ExpressionFileInfo, String> {
+    inspect_expression3_bytes(&data)
 }
 
 /// Thread-safe handle to a [`Live2dRenderer`] intended for the Flutter-Rust
@@ -112,23 +124,30 @@ impl RendererHandle {
         &self,
         path: String,
         imported_motions: Vec<ImportedMotionGroup>,
+        imported_expressions: Vec<ImportedExpression>,
     ) -> Result<ModelInfo, String> {
         log::info!(
-            "[live2d] load_model called with path: {path} ({} imported groups)",
-            imported_motions.len()
+            "[live2d] load_model called with path: {path} ({} imported groups, {} imported expressions)",
+            imported_motions.len(),
+            imported_expressions.len()
         );
         let mut renderer = self.renderer.lock().unwrap_or_else(|e| {
             log::error!("[live2d] load_model: recovering from poisoned mutex");
             e.into_inner()
         });
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            renderer.load_model_with_motions(Path::new(&path), &imported_motions)
+            renderer.load_model_with_imports(
+                Path::new(&path),
+                &imported_motions,
+                &imported_expressions,
+            )
         }));
         match result {
             Ok(Ok(info)) => {
                 log::info!(
-                    "[live2d] load_model succeeded: {} motion groups",
-                    info.motion_groups.len()
+                    "[live2d] load_model succeeded: {} motion groups, {} expressions",
+                    info.motion_groups.len(),
+                    info.expressions.len()
                 );
                 Ok(info)
             }
@@ -376,6 +395,20 @@ impl RendererHandle {
             return Err("no model loaded".to_string());
         }
         Ok(renderer.replace_imported_motions(&imported_motions))
+    }
+
+    /// Replace only the imported expressions on the current model. This is
+    /// the hot path after import/rename/delete: no GPU resources are rebuilt.
+    /// Native expressions declared by `model3.json` are never touched.
+    pub fn replace_imported_expressions(
+        &self,
+        imported_expressions: Vec<ImportedExpression>,
+    ) -> Result<ExpressionSnapshot, String> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        if renderer.stage.is_none() {
+            return Err("no model loaded".to_string());
+        }
+        Ok(renderer.replace_imported_expressions(&imported_expressions))
     }
 
     pub fn trigger_motion(&self, group: String) -> Result<(), HostError> {
@@ -1066,7 +1099,11 @@ mod tests {
         };
         let model_path = test_model_path();
         handle
-            .load_model(model_path.to_string_lossy().to_string(), Vec::new())
+            .load_model(
+                model_path.to_string_lossy().to_string(),
+                Vec::new(),
+                Vec::new(),
+            )
             .unwrap();
 
         let parameters = handle.get_parameters().unwrap();
@@ -1182,7 +1219,11 @@ mod tests {
         };
         let model_path = test_model_path();
         handle
-            .load_model(model_path.to_string_lossy().to_string(), Vec::new())
+            .load_model(
+                model_path.to_string_lossy().to_string(),
+                Vec::new(),
+                Vec::new(),
+            )
             .unwrap();
         let groups = handle.get_motion_groups().unwrap();
 
@@ -1281,7 +1322,9 @@ mod tests {
             .unwrap_or(500);
 
         // Prime with the first model so the worker has something to render.
-        handle.load_model(models[0].clone(), Vec::new()).unwrap();
+        handle
+            .load_model(models[0].clone(), Vec::new(), Vec::new())
+            .unwrap();
 
         let renderer = handle.renderer.clone();
         let stop = Arc::new(AtomicBool::new(false));
@@ -1336,7 +1379,10 @@ mod tests {
             // returns Err (via its `catch_unwind`) — exactly the recoverable
             // error the Dart side handles in production. The teardown-AV
             // guard does not depend on every load succeeding.
-            if handle.load_model(model.clone(), Vec::new()).is_ok() {
+            if handle
+                .load_model(model.clone(), Vec::new(), Vec::new())
+                .is_ok()
+            {
                 loaded += 1;
             }
             let _ = handle.trigger_motion("idle".to_string());

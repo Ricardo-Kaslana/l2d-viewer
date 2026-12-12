@@ -2,17 +2,21 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:live2d_viewer/data/expression_library_repo.dart';
 import 'package:live2d_viewer/data/settings_repo.dart';
+import 'package:live2d_viewer/providers/expression_library_provider.dart';
 import 'package:live2d_viewer/providers/motion_library_provider.dart';
 import 'package:live2d_viewer/providers/renderer_provider.dart';
 
 import '../support/empty_motion_library_repository.dart';
+import '../support/expression_library_repository.dart';
 import '../support/stub_renderer_api.dart';
 
 /// Fake that serves a controllable expression list and records play/clear.
 class _ExpressionApi extends StubRendererApi {
   List<String> expressions = const [];
   final List<String> played = [];
+  final List<List<ExpressionInput>> received = [];
   int clearCalls = 0;
   bool failPlay = false;
 
@@ -20,10 +24,24 @@ class _ExpressionApi extends StubRendererApi {
   Future<ModelLoadResult> loadModel(
     String path, {
     List<MotionGroupInput> importedMotions = const [],
+    List<ExpressionInput> importedExpressions = const [],
   }) async {
+    received.add(importedExpressions);
     return ModelLoadResult(
       motionGroups: const ['Idle'],
       expressions: expressions,
+      importedExpressions: importedExpressions.map((e) => e.name).toList(),
+    );
+  }
+
+  @override
+  Future<ExpressionsResult> replaceImportedExpressions(
+    List<ExpressionInput> importedExpressions,
+  ) async {
+    final names = importedExpressions.map((e) => e.name).toList();
+    return ExpressionsResult(
+      expressions: [...expressions, ...names],
+      importedExpressions: names,
     );
   }
 
@@ -55,12 +73,33 @@ class _GatedExpressionApi extends _ExpressionApi {
   }
 }
 
-ProviderContainer _container(RendererApi api) {
+/// Reports a model-native expression as still playing after a library refresh.
+class _NativeActiveApi extends _ExpressionApi {
+  @override
+  Future<ExpressionsResult> replaceImportedExpressions(
+    List<ExpressionInput> importedExpressions,
+  ) async {
+    final names = importedExpressions.map((e) => e.name).toList();
+    return ExpressionsResult(
+      expressions: [...expressions, ...names],
+      importedExpressions: names,
+      activeExpression: 'Smile',
+    );
+  }
+}
+
+ProviderContainer _container(
+  RendererApi api, {
+  ExpressionLibraryRepository? expressionLibrary,
+}) {
   final container = ProviderContainer(
     overrides: [
       rendererApiProvider.overrideWithValue(api),
       motionLibraryRepoProvider.overrideWith(
         (_) => EmptyMotionLibraryRepository(),
+      ),
+      expressionLibraryRepoProvider.overrideWith(
+        (_) => expressionLibrary ?? InMemoryExpressionLibraryRepository(),
       ),
       settingsRepoProvider.overrideWith((_) async => SettingsRepo.empty()),
     ],
@@ -184,4 +223,71 @@ void main() {
       );
     },
   );
+
+  test('the imported expression library is sent with the model load', () async {
+    final repo = InMemoryExpressionLibraryRepository([
+      expressionEntry(name: 'Wink', filePath: '/library/wink.exp3.json'),
+    ]);
+    final api = _ExpressionApi()..expressions = ['Smile'];
+    final container = _container(api, expressionLibrary: repo);
+    final notifier = container.read(rendererProvider.notifier);
+
+    await notifier.loadModel('/models/test.model3.json');
+
+    expect(api.received.single, hasLength(1));
+    expect(api.received.single.single.name, 'Wink');
+    expect(api.received.single.single.file, '/library/wink.exp3.json');
+    final state = container.read(rendererProvider);
+    expect(state.expressions, ['Smile']);
+    expect(state.importedExpressions, ['Wink']);
+  });
+
+  test(
+    'a library refresh clears a deleted active imported expression',
+    () async {
+      final repo = InMemoryExpressionLibraryRepository([
+        expressionEntry(
+          name: 'Wink',
+          id: 'wink',
+          filePath: '/library/wink.exp3.json',
+        ),
+      ]);
+      final api = _ExpressionApi()..expressions = ['Smile'];
+      final container = _container(api, expressionLibrary: repo);
+      final notifier = container.read(rendererProvider.notifier);
+      await notifier.loadModel('/models/test.model3.json');
+      await notifier.playExpression('Wink');
+      expect(container.read(rendererProvider).activeExpression, 'Wink');
+
+      repo.entries.clear();
+      final result = await notifier.reloadImportedExpressions();
+
+      expect(result, isNotNull);
+      final state = container.read(rendererProvider);
+      expect(state.expressions, ['Smile']);
+      expect(state.importedExpressions, isEmpty);
+      expect(
+        state.activeExpression,
+        isNull,
+        reason: 'the runtime stopped the deleted expression during the refresh',
+      );
+    },
+  );
+
+  test('a library refresh keeps a native expression playing', () async {
+    final repo = InMemoryExpressionLibraryRepository();
+    final api = _NativeActiveApi()..expressions = ['Smile'];
+    final container = _container(api, expressionLibrary: repo);
+    final notifier = container.read(rendererProvider.notifier);
+    await notifier.loadModel('/models/test.model3.json');
+    await notifier.playExpression('Smile');
+
+    repo.entries.add(expressionEntry(name: 'Wink'));
+    await notifier.reloadImportedExpressions();
+
+    final state = container.read(rendererProvider);
+    expect(state.activeExpression, 'Smile');
+    expect(state.importedExpressions, ['Wink']);
+    expect(state.expressions, ['Smile', 'Wink']);
+  });
 }

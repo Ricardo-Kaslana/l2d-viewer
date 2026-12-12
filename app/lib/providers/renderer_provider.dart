@@ -6,14 +6,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bridge/texture_android_channel.dart';
 import '../bridge/texture_method_channel.dart';
+import '../data/expression_library_repo.dart';
 import '../data/motion_library_repo.dart';
 import '../data/settings_repo.dart';
 import '../src/rust/frb_api.dart';
+import '../src/rust/render/expression_import.dart';
 import '../src/rust/render/frame_driver.dart';
 import '../src/rust/render/motion_import.dart';
 import '../src/rust/render/parameters.dart';
 import '../src/rust/render/texture_export.dart';
 import '../util/log.dart';
+import 'expression_library_provider.dart';
 import 'motion_library_provider.dart';
 
 /// Short, path-free error text for the UI. Other exceptions keep their message
@@ -45,6 +48,29 @@ class MotionGroupsResult {
   final List<String> warnings;
 }
 
+/// Input DTO for imported expressions passed across the renderer boundary.
+class ExpressionInput {
+  const ExpressionInput({required this.name, required this.file});
+  final String name;
+  final String file;
+}
+
+/// Result of a hot imported-expression refresh.
+class ExpressionsResult {
+  const ExpressionsResult({
+    required this.expressions,
+    required this.importedExpressions,
+    this.activeExpression,
+    this.warnings = const [],
+  });
+  final List<String> expressions;
+  final List<String> importedExpressions;
+
+  /// Expression still playing after the refresh, if any.
+  final String? activeExpression;
+  final List<String> warnings;
+}
+
 /// Immutable snapshot of the renderer surface.
 class RendererState {
   const RendererState({
@@ -54,6 +80,7 @@ class RendererState {
     this.motionGroups = const [],
     this.importedMotionGroups = const [],
     this.expressions = const [],
+    this.importedExpressions = const [],
     this.activeExpression,
     this.status = RendererStatus.idle,
     this.errorMessage,
@@ -82,6 +109,12 @@ class RendererState {
   /// expression until another one plays or [activeExpression] is cleared, so
   /// this is the full menu, not the active state.
   final List<String> expressions;
+
+  /// Subset of [expressions] supplied by the app-private expression library.
+  ///
+  /// The Viewer decorates these rows and offers rename/delete actions; model
+  /// declared expressions can never be renamed or removed.
+  final List<String> importedExpressions;
 
   /// Name of the expression the user last started, or `null`.
   ///
@@ -139,6 +172,7 @@ class RendererState {
     List<String>? motionGroups,
     List<String>? importedMotionGroups,
     List<String>? expressions,
+    List<String>? importedExpressions,
     String? activeExpression,
     bool clearActiveExpression = false,
     RendererStatus? status,
@@ -164,6 +198,7 @@ class RendererState {
       motionGroups: motionGroups ?? this.motionGroups,
       importedMotionGroups: importedMotionGroups ?? this.importedMotionGroups,
       expressions: expressions ?? this.expressions,
+      importedExpressions: importedExpressions ?? this.importedExpressions,
       activeExpression: clearActiveExpression
           ? null
           : (activeExpression ?? this.activeExpression),
@@ -192,12 +227,16 @@ class ModelLoadResult {
     required this.motionGroups,
     this.importedMotionGroups = const [],
     this.expressions = const [],
+    this.importedExpressions = const [],
   });
   final List<String> motionGroups;
   final List<String> importedMotionGroups;
 
   /// Expression names declared by the loaded model, in `model3.json` order.
   final List<String> expressions;
+
+  /// Subset of [expressions] supplied by the app-private expression library.
+  final List<String> importedExpressions;
 }
 
 /// Abstract renderer control surface.
@@ -206,9 +245,15 @@ abstract class RendererApi {
   Future<ModelLoadResult> loadModel(
     String path, {
     List<MotionGroupInput> importedMotions = const [],
+    List<ExpressionInput> importedExpressions = const [],
   });
   Future<MotionGroupsResult> replaceImportedMotions(
     List<MotionGroupInput> importedMotions,
+  );
+
+  /// Hot-replace the imported expressions without rebuilding GPU resources.
+  Future<ExpressionsResult> replaceImportedExpressions(
+    List<ExpressionInput> importedExpressions,
   );
   Future<void> triggerMotion(String group);
 
@@ -323,22 +368,41 @@ class FrbRendererApi implements RendererApi {
   Future<ModelLoadResult> loadModel(
     String path, {
     List<MotionGroupInput> importedMotions = const [],
+    List<ExpressionInput> importedExpressions = const [],
   }) async {
     final handle = await _getHandle();
     try {
       final info = await handle.loadModel(
         path: path,
         importedMotions: _toRustMotionGroups(importedMotions),
+        importedExpressions: _toRustExpressions(importedExpressions),
       );
       return ModelLoadResult(
         motionGroups: info.motionGroups,
         importedMotionGroups: info.importedMotionGroups,
         expressions: info.expressions,
+        importedExpressions: info.importedExpressions,
       );
     } catch (e) {
       debugLog('[renderer] native loadModel failed: ${e.runtimeType}');
       throw 'Failed to load model';
     }
+  }
+
+  @override
+  Future<ExpressionsResult> replaceImportedExpressions(
+    List<ExpressionInput> importedExpressions,
+  ) async {
+    final handle = await _getHandle();
+    final snapshot = await handle.replaceImportedExpressions(
+      importedExpressions: _toRustExpressions(importedExpressions),
+    );
+    return ExpressionsResult(
+      expressions: snapshot.expressions,
+      importedExpressions: snapshot.importedExpressions,
+      activeExpression: snapshot.activeExpression,
+      warnings: snapshot.warnings,
+    );
   }
 
   @override
@@ -362,6 +426,15 @@ class FrbRendererApi implements RendererApi {
     return [
       for (final group in groups)
         ImportedMotionGroup(name: group.name, files: group.files),
+    ];
+  }
+
+  static List<ImportedExpression> _toRustExpressions(
+    List<ExpressionInput> expressions,
+  ) {
+    return [
+      for (final expression in expressions)
+        ImportedExpression(name: expression.name, file: expression.file),
     ];
   }
 
@@ -633,12 +706,17 @@ const int kMaxAndroidRenderEdge = 1600;
 
 /// State notifier owning the renderer lifecycle.
 class RendererNotifier extends StateNotifier<RendererState> {
-  RendererNotifier(this._api, this._ref, this._motionLibrary)
-    : super(const RendererState());
+  RendererNotifier(
+    this._api,
+    this._ref,
+    this._motionLibrary,
+    this._expressionLibrary,
+  ) : super(const RendererState());
 
   final RendererApi _api;
   final Ref _ref;
   final MotionLibraryRepository _motionLibrary;
+  final ExpressionLibraryRepository _expressionLibrary;
   StreamSubscription<FrameEvent>? _frameSub;
 
   /// Whether the current frame loop renders to an Android SurfaceTexture
@@ -846,6 +924,7 @@ class RendererNotifier extends StateNotifier<RendererState> {
       final result = await _api.loadModel(
         path,
         importedMotions: await _importedMotionInputs(path),
+        importedExpressions: await _importedExpressionInputs(path),
       );
       debugLog(
         '[renderer] loadModel: OK, ${result.motionGroups.length} motion groups '
@@ -861,6 +940,7 @@ class RendererNotifier extends StateNotifier<RendererState> {
         motionGroups: result.motionGroups,
         importedMotionGroups: result.importedMotionGroups,
         expressions: result.expressions,
+        importedExpressions: result.importedExpressions,
         // The runtime behind the old selection is gone; a selected expression
         // name from the previous model says nothing about this one.
         clearActiveExpression: true,
@@ -910,6 +990,59 @@ class RendererNotifier extends StateNotifier<RendererState> {
       // A broken motion library must not prevent the model from loading.
       debugLog('[renderer] imported motion lookup failed: ${e.runtimeType}');
       return const [];
+    }
+  }
+
+  /// Resolve the current model's imported expressions into bridge inputs.
+  Future<List<ExpressionInput>> _importedExpressionInputs(
+    String modelPath,
+  ) async {
+    try {
+      final entries = await _expressionLibrary.entriesForModel(modelPath);
+      final inputs = <ExpressionInput>[];
+      for (final entry in entries) {
+        final file = entry.file.absolutePath;
+        if (file != null) {
+          inputs.add(ExpressionInput(name: entry.name, file: file));
+        }
+      }
+      return inputs;
+    } catch (e) {
+      // A broken expression library must not prevent the model from loading.
+      debugLog(
+        '[renderer] imported expression lookup failed: ${e.runtimeType}',
+      );
+      return const [];
+    }
+  }
+
+  /// Re-read the expression library and hot-replace only the imported
+  /// expressions on the currently loaded model. Returns null when no model is
+  /// loaded.
+  ///
+  /// The native snapshot decides the active expression: if the playing entry
+  /// was deleted (or renamed) the runtime has already stopped it, so the UI
+  /// selection is cleared instead of pointing at a name that no longer exists.
+  Future<ExpressionsResult?> reloadImportedExpressions() async {
+    final modelPath = state.currentModelPath;
+    if (modelPath == null || !state.isModelLoaded) return null;
+    try {
+      final result = await _api.replaceImportedExpressions(
+        await _importedExpressionInputs(modelPath),
+      );
+      state = state.copyWith(
+        expressions: result.expressions,
+        importedExpressions: result.importedExpressions,
+        activeExpression: result.activeExpression,
+        clearActiveExpression: result.activeExpression == null,
+      );
+      return result;
+    } catch (e) {
+      state = state.copyWith(
+        status: RendererStatus.error,
+        errorMessage: _rendererErrorText(e),
+      );
+      return null;
     }
   }
 
@@ -1881,6 +2014,7 @@ final rendererProvider = StateNotifierProvider<RendererNotifier, RendererState>(
       ref.watch(rendererApiProvider),
       ref,
       ref.watch(motionLibraryRepoProvider),
+      ref.watch(expressionLibraryRepoProvider),
     );
   },
 );

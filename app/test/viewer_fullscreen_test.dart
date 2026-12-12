@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:live2d_viewer/data/settings_repo.dart';
 import 'package:live2d_viewer/pages/home_page.dart';
 import 'package:live2d_viewer/pages/viewer_page.dart';
+import 'package:live2d_viewer/providers/expression_library_provider.dart';
 import 'package:live2d_viewer/providers/model_provider.dart';
 import 'package:live2d_viewer/providers/motion_library_provider.dart';
 import 'package:live2d_viewer/providers/renderer_provider.dart';
@@ -16,6 +17,7 @@ import 'package:live2d_viewer/src/rust/render/frame_driver.dart';
 import 'package:live2d_viewer/src/rust/render/parameters.dart';
 
 import 'support/empty_motion_library_repository.dart';
+import 'support/expression_library_repository.dart';
 
 class _FakeRendererApi implements RendererApi {
   int resetCalls = 0;
@@ -30,12 +32,21 @@ class _FakeRendererApi implements RendererApi {
   Future<ModelLoadResult> loadModel(
     String path, {
     List<MotionGroupInput> importedMotions = const [],
+    List<ExpressionInput> importedExpressions = const [],
   }) async => ModelLoadResult(
     motionGroups: [
       ...['Idle', 'Wave'],
       ...importedMotions.map((group) => group.name),
     ],
     importedMotionGroups: importedMotions.map((group) => group.name).toList(),
+    importedExpressions: importedExpressions.map((e) => e.name).toList(),
+  );
+  @override
+  Future<ExpressionsResult> replaceImportedExpressions(
+    List<ExpressionInput> importedExpressions,
+  ) async => ExpressionsResult(
+    expressions: importedExpressions.map((e) => e.name).toList(),
+    importedExpressions: importedExpressions.map((e) => e.name).toList(),
   );
   @override
   Future<MotionGroupsResult> replaceImportedMotions(
@@ -184,6 +195,9 @@ void main() {
         motionLibraryRepoProvider.overrideWith(
           (_) => EmptyMotionLibraryRepository(),
         ),
+        expressionLibraryRepoProvider.overrideWith(
+          (_) => InMemoryExpressionLibraryRepository(),
+        ),
         modelRepositoryProvider.overrideWith((_) => _EmptyModelRepository()),
         modelProvider.overrideWith(
           (_) => _PreSelectedModelNotifier(
@@ -204,6 +218,9 @@ void main() {
         rendererApiProvider.overrideWith((_) => _FakeRendererApi()),
         motionLibraryRepoProvider.overrideWith(
           (_) => EmptyMotionLibraryRepository(),
+        ),
+        expressionLibraryRepoProvider.overrideWith(
+          (_) => InMemoryExpressionLibraryRepository(),
         ),
         modelRepositoryProvider.overrideWith((_) => _EmptyModelRepository()),
         settingsRepoProvider.overrideWith((_) async => SettingsRepo.empty()),

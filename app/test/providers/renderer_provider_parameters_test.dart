@@ -69,9 +69,14 @@ class _FailOnBrokenApi extends StubRendererApi {
   Future<ModelLoadResult> loadModel(
     String path, {
     List<MotionGroupInput> importedMotions = const [],
+    List<ExpressionInput> importedExpressions = const [],
   }) async {
     if (path.contains('broken')) throw StateError('bad manifest');
-    return super.loadModel(path, importedMotions: importedMotions);
+    return super.loadModel(
+      path,
+      importedMotions: importedMotions,
+      importedExpressions: importedExpressions,
+    );
   }
 }
 

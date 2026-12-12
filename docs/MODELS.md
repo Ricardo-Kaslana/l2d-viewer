@@ -86,6 +86,33 @@ motion library; the model directory and `model3.json` are never modified.
 Do not commit imported motion files or include proprietary motion data in a
 pull request without documented redistribution rights.
 
+## Importing custom expressions
+
+The Viewer can import user-supplied Cubism `*.exp3.json` files for the
+currently loaded model, from the **Expressions** tab's import action. Imported
+expressions are copied into the app-private expression library; the model
+directory and `model3.json` are never modified.
+
+- The library lives next to the motion library (`expression-library/v1` under
+  the same app-data root), keyed by the model file, so imports are
+  model-specific.
+- Each imported file becomes one named expression. Names can be renamed or
+  deleted from the Expressions tab; model-declared names are read-only and win
+  a collision case-insensitively.
+- Files are validated before import: UTF-8 (a BOM is accepted), at most 1 MiB,
+  at most 1024 parameter operations with non-empty ids and finite values, and
+  the `Type` string is shown in the dialog. Rejected files are listed instead
+  of being written.
+- The import dialog shows each file's parameter count and the fade-in/fade-out
+  times that will be used (Cubism's one-second default when the file omits
+  them). The first imported expression is played immediately after import.
+- Deleting or renaming the playing imported expression fades it out and clears
+  the selection; playing an expression is otherwise independent from motion
+  playback, and manual parameter pins still win over expression values.
+
+Do not commit imported expression files or include proprietary expression data
+in a pull request without documented redistribution rights.
+
 ## Test models
 
 Asset-dependent Rust tests are marked `#[ignore]` and resolve their model

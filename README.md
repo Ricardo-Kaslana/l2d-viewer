@@ -72,8 +72,8 @@ The application ships without models; see
 - Persists settings, remembers the last model, and supports zoom, pan, full
   screen, a fullscreen no-UI mode, pointer-driven gaze, a per-parameter panel
   with manual pins and repeat overrides, motion selection, motion import from
-  local `*.motion3.json` files, the model's own expressions with a clear action,
-  and a configurable FPS cap.
+  local `*.motion3.json` files, the model's own expressions plus expression
+  import from local `*.exp3.json` files, and a configurable FPS cap.
 - Ships with no Live2D model assets. You bring a model you are licensed to use.
 
 ## Keyboard shortcuts
@@ -293,9 +293,8 @@ design/icon/                 Icon source and generators
 
 - No audio playback.
 - Hit-testing exists in the Rust library but is not wired to Flutter input.
-- Expressions come only from the model's own `model3.json`; they cannot be
-  imported or edited like motions, and the selected expression is not persisted
-  across restarts.
+- Imported expressions are model-specific and cannot be persisted with the
+  model folder; the selected expression is not remembered across restarts.
 - No Google Play submission or store-ready release signing. Release signing is
   optional and read from `app/android/key.properties`.
 - Without signing secrets, release workflows produce debug-signed APKs. Android

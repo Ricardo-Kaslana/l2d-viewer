@@ -9,6 +9,15 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Added
 
+- Expressions can now be imported like motions. The **Expressions** tab gains
+  an import action that accepts local `*.exp3.json` files, validates them
+  (UTF-8, 1 MiB per file, at most 1024 parameter operations), shows parameter
+  and fade metadata, and copies them into an app-private expression library
+  that persists across restarts. Imported expressions are hot-merged into the
+  loaded model without rebuilding GPU resources, get an **imported** badge with
+  rename/delete actions, and can never shadow a model-declared expression name.
+  Deleting or renaming the expression that is playing stops it and clears the
+  selection; the first imported expression is played immediately.
 - The Viewer now plays the model's own expressions. Every
   `FileReferences.Expressions` entry in the `*.model3.json` is loaded with the
   model and listed in a new **Expressions** tab (desktop also gets an

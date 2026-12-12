@@ -20,7 +20,10 @@ use mocari::{
 
 use crate::error::{HostError, LoadErrorKind, RenderErrorKind};
 use crate::render::device::{RenderContext, DEFAULT_FORMAT};
-use crate::render::expressions::{load_expressions, LoadedExpression};
+use crate::render::expression_import::ImportedExpression;
+use crate::render::expressions::{
+    load_expressions, merge_imported_expressions, ExpressionSource, LoadedExpression,
+};
 use crate::render::fit::{fit_model_matrix, fit_model_scales, model_bounds};
 use crate::render::gesture::GestureSlot;
 use crate::render::look_at::LookAtSlot;
@@ -104,9 +107,14 @@ pub struct Stage {
     /// motion ends. `None` when the model ships no motions.
     pub idle_group_index: Option<usize>,
     /// Expressions declared by the model's `model3.json` and loaded once at
-    /// model load. Playing one clones its parsed data into the animator's
+    /// model load, followed by the entries of the app-private expression
+    /// library. Playing one clones its parsed data into the animator's
     /// expression manager, which owns the fade and blend state.
     pub expressions: Vec<LoadedExpression>,
+    /// Name of the expression most recently started through
+    /// [`Live2dRenderer::play_expression`]. Used to decide whether a library
+    /// refresh removed the playing expression.
+    pub active_expression: Option<String>,
     pub motion_groups: Vec<MotionGroupCache>,
     pub motion_group_index: usize,
     pub fit_scale_x: f32,
@@ -140,8 +148,11 @@ pub struct MotionGroupCache {
 pub struct ModelInfo {
     pub version: u32,
     pub motion_groups: Vec<String>,
-    /// Expression names declared by the model's `model3.json`, in file order.
+    /// Expression names declared by the model's `model3.json` and the
+    /// app-private expression library, in load order.
     pub expressions: Vec<String>,
+    /// Subset of `expressions` supplied by the app-private expression library.
+    pub imported_expressions: Vec<String>,
     /// Subset of `motion_groups` that came from the app-private motion
     /// library. The Viewer uses this to decorate imported rows and offer
     /// rename/delete actions.
@@ -152,6 +163,16 @@ pub struct ModelInfo {
 pub struct MotionGroupsSnapshot {
     pub motion_groups: Vec<String>,
     pub imported_motion_groups: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Result of replacing the imported expressions on a loaded model.
+pub struct ExpressionSnapshot {
+    pub expressions: Vec<String>,
+    pub imported_expressions: Vec<String>,
+    /// Name still playing after the refresh, if any. `None` when the refresh
+    /// removed the expression that was playing.
+    pub active_expression: Option<String>,
     pub warnings: Vec<String>,
 }
 
@@ -193,7 +214,7 @@ impl Live2dRenderer {
     /// so a headless renderer sized via `set_offscreen_size` gets a
     /// correct fit on first load instead of a degenerate 1×1.
     pub fn load_model(&mut self, path: &Path) -> Result<ModelInfo, HostError> {
-        self.load_model_with_motions(path, &[])
+        self.load_model_with_imports(path, &[], &[])
     }
 
     /// Load a model and merge the supplied app-private motion groups with the
@@ -203,6 +224,18 @@ impl Live2dRenderer {
         &mut self,
         path: &Path,
         imported_motions: &[ImportedMotionGroup],
+    ) -> Result<ModelInfo, HostError> {
+        self.load_model_with_imports(path, imported_motions, &[])
+    }
+
+    /// Load a model and merge both app-private libraries with what the model
+    /// declares. Imported expressions can never shadow a native expression
+    /// name; imported motions cannot shadow a native motion group.
+    pub fn load_model_with_imports(
+        &mut self,
+        path: &Path,
+        imported_motions: &[ImportedMotionGroup],
+        imported_expressions: &[ImportedExpression],
     ) -> Result<ModelInfo, HostError> {
         log::info!("[live2d] renderer.load_model: path={}", path.display());
         let (win_w, win_h) = self
@@ -296,16 +329,30 @@ impl Live2dRenderer {
             log::warn!("[live2d] load_model: {warning}");
         }
 
-        // Expressions come from the model's own `model3.json`. A broken entry
-        // is skipped with a warning, so one bad expression file cannot fail an
-        // otherwise loadable model (same policy as the motion groups).
+        // Expressions come from the model's own `model3.json`, then from the
+        // app-private expression library. Broken entries on either side are
+        // skipped with a warning, so one bad file cannot fail an otherwise
+        // loadable model (same policy as the motion groups).
         let loaded_expressions = load_expressions(rt.model(), base);
         for warning in &loaded_expressions.warnings {
             log::warn!("[live2d] load_model: {warning}");
         }
-        let expressions = loaded_expressions.expressions;
+        let mut expression_warnings = Vec::new();
+        let expressions = merge_imported_expressions(
+            loaded_expressions.expressions,
+            imported_expressions,
+            &mut expression_warnings,
+        );
+        for warning in &expression_warnings {
+            log::warn!("[live2d] load_model: {warning}");
+        }
         let expression_names = expressions
             .iter()
+            .map(|expression| expression.name().to_string())
+            .collect();
+        let imported_expression_names = expressions
+            .iter()
+            .filter(|expression| expression.source() == ExpressionSource::Imported)
             .map(|expression| expression.name().to_string())
             .collect();
 
@@ -349,6 +396,7 @@ impl Live2dRenderer {
             animator,
             idle_group_index,
             expressions,
+            active_expression: None,
             motion_groups,
             motion_group_index,
             fit_scale_x: fit.scale_x(),
@@ -378,6 +426,7 @@ impl Live2dRenderer {
             version,
             motion_groups: motion_group_names,
             expressions: expression_names,
+            imported_expressions: imported_expression_names,
             imported_motion_groups: imported_group_names,
         })
     }
@@ -463,6 +512,66 @@ impl Live2dRenderer {
             .unwrap_or_default()
     }
 
+    /// Replace the imported expressions on the loaded model without rebuilding
+    /// textures, meshes, or clipping resources. Native expressions are never
+    /// touched.
+    ///
+    /// If the playing expression came from the library and the refresh removed
+    /// it (a delete, or a rename that changed its name), playback is stopped so
+    /// the runtime cannot keep applying an expression the UI no longer offers.
+    pub fn replace_imported_expressions(
+        &mut self,
+        imported_expressions: &[ImportedExpression],
+    ) -> ExpressionSnapshot {
+        let Some(stage) = self.stage.as_mut() else {
+            return ExpressionSnapshot {
+                expressions: Vec::new(),
+                imported_expressions: Vec::new(),
+                active_expression: None,
+                warnings: vec!["no model loaded".to_string()],
+            };
+        };
+
+        let native: Vec<LoadedExpression> = stage
+            .expressions
+            .iter()
+            .filter(|expression| expression.source() == ExpressionSource::Model)
+            .cloned()
+            .collect();
+        let mut warnings = Vec::new();
+        stage.expressions = merge_imported_expressions(native, imported_expressions, &mut warnings);
+        for warning in &warnings {
+            log::warn!("[live2d] replace_imported_expressions: {warning}");
+        }
+
+        if let Some(active) = stage.active_expression.clone() {
+            let still_present = stage
+                .expressions
+                .iter()
+                .any(|expression| expression.name() == active);
+            if !still_present {
+                stage.animator.expressions.stop_all();
+                stage.active_expression = None;
+            }
+        }
+
+        ExpressionSnapshot {
+            expressions: stage
+                .expressions
+                .iter()
+                .map(|expression| expression.name().to_string())
+                .collect(),
+            imported_expressions: stage
+                .expressions
+                .iter()
+                .filter(|expression| expression.source() == ExpressionSource::Imported)
+                .map(|expression| expression.name().to_string())
+                .collect(),
+            active_expression: stage.active_expression.clone(),
+            warnings,
+        }
+    }
+
     /// Start playing the first motion in the named group, if it exists.
     pub fn trigger_motion(&mut self, group: &str) {
         let Some(stage) = self.stage.as_mut() else {
@@ -491,18 +600,22 @@ impl Live2dRenderer {
         let Some(stage) = self.stage.as_mut() else {
             return;
         };
-        let Some(expression) = stage
+        let found = stage
             .expressions
             .iter()
             .find(|expression| expression.name() == name)
-        else {
+            .map(|expression| {
+                (
+                    expression.name().to_string(),
+                    expression.expression().clone(),
+                )
+            });
+        let Some((name, expression)) = found else {
             log::warn!("[live2d] play_expression: unknown expression `{name}`");
             return;
         };
-        stage
-            .animator
-            .expressions
-            .play(expression.expression().clone());
+        stage.animator.expressions.play(expression);
+        stage.active_expression = Some(name);
     }
 
     /// Fade out every active expression.
@@ -511,6 +624,7 @@ impl Live2dRenderer {
             return;
         };
         stage.animator.expressions.stop_all();
+        stage.active_expression = None;
     }
 
     /// Cycle to the next motion file / group, exactly like a left-click in the

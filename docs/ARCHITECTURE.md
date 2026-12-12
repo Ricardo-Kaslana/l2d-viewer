@@ -68,12 +68,17 @@ model through Mocari's override hook, not by writing parameter values:
   sees the pinned value as input.
 - Expressions follow the same pipeline: `render::expressions` loads every
   `FileReferences.Expressions` entry at model load (1 MiB cap, relative paths
-  only, bad entries skipped with a warning), `RendererHandle.play_expression`
-  hands the parsed data to Mocari's `ExpressionManager`, and the animator ticks
-  and applies it after blink and before breath/look-at. Each frame re-evaluates
-  the active expression over the motion pose, so a manual parameter pin still
-  wins; the manager fades a replaced expression out over the `FadeOutTime` its
-  file declares. Model load replaces the cache, so the selection resets.
+  only, bad entries skipped with a warning), then merges the app-private
+  expression library on top (native names always win, case-insensitively).
+  `RendererHandle.play_expression` hands the parsed data to Mocari's
+  `ExpressionManager`, and the animator ticks and applies it after blink and
+  before breath/look-at. Each frame re-evaluates the active expression over the
+  motion pose, so a manual parameter pin still wins; the manager fades a
+  replaced expression out over the `FadeOutTime` its file declares. Importing,
+  renaming, or deleting an entry calls `replace_imported_expressions`, which
+  rebuilds only the imported part of the cache, keeps GPU resources intact, and
+  stops playback if the entry that was playing disappeared. Model load replaces
+  the whole cache, so the selection resets.
 - Each motion plays with the fade times its own file declares
   (`Meta.FadeInTime`/`Meta.FadeOutTime`, vendored patch `0009`); only a file that
   declares neither falls back to Mocari's one-second default. Azur Lane motions

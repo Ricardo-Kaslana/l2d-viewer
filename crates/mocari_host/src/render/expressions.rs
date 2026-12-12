@@ -6,10 +6,14 @@
 //! [`Expression3`] values, with the same "one bad entry never fails the
 //! model" policy the motion groups use.
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
 use mocari::expression::load_expression;
 use mocari::json::{Expression3, Model3};
+
+use crate::render::expression_import::ImportedExpression;
+use crate::render::motion_import::normalize_group_name;
 
 /// Upper bound on a single `exp3.json` file.
 ///
@@ -26,15 +30,34 @@ pub const MAX_EXPRESSION_BYTES: u64 = 1024 * 1024;
 /// ignored with one warning.
 pub const MAX_EXPRESSIONS: usize = 1024;
 
-/// One `exp3.json` loaded from a model's own `Expressions` list.
+/// Where a loaded expression came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExpressionSource {
+    /// Declared by the model's own `model3.json`.
+    Model,
+    /// Supplied by the app-private expression library.
+    Imported,
+}
+
+/// One `exp3.json` loaded from a model's own `Expressions` list or from the
+/// imported expression library.
 #[derive(Debug, Clone)]
 pub struct LoadedExpression {
     name: String,
     expression: Expression3,
+    source: ExpressionSource,
 }
 
 impl LoadedExpression {
-    /// Display name declared by `model3.json` (the `Name` field).
+    pub(crate) fn new(name: String, expression: Expression3, source: ExpressionSource) -> Self {
+        Self {
+            name,
+            expression,
+            source,
+        }
+    }
+
+    /// Display name declared by `model3.json` or chosen at import time.
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -42,6 +65,11 @@ impl LoadedExpression {
     /// Parsed expression data, cloned when the manager starts a new player.
     pub fn expression(&self) -> &Expression3 {
         &self.expression
+    }
+
+    /// Whether the model itself declared this expression.
+    pub fn source(&self) -> ExpressionSource {
+        self.source
     }
 }
 
@@ -121,17 +149,19 @@ pub fn load_expressions(model: &Model3, base: &Path) -> LoadedExpressions {
             }
         }
         match parsed.get(&path) {
-            Some(expression) => loaded.expressions.push(LoadedExpression {
-                name: name.to_string(),
-                expression: expression.clone(),
-            }),
+            Some(expression) => loaded.expressions.push(LoadedExpression::new(
+                name.to_string(),
+                expression.clone(),
+                ExpressionSource::Model,
+            )),
             None => match load_expression(&path) {
                 Ok(expression) => {
                     parsed.insert(path, expression.clone());
-                    loaded.expressions.push(LoadedExpression {
-                        name: name.to_string(),
+                    loaded.expressions.push(LoadedExpression::new(
+                        name.to_string(),
                         expression,
-                    });
+                        ExpressionSource::Model,
+                    ));
                 }
                 Err(error) => loaded
                     .warnings
@@ -140,6 +170,82 @@ pub fn load_expressions(model: &Model3, base: &Path) -> LoadedExpressions {
         }
     }
     loaded
+}
+
+/// Merge the app-private expression library into the model's own expressions.
+///
+/// The model's expressions always win: an imported name that collides with a
+/// native one (case-insensitively) is skipped, so importing can never rename
+/// or hide what the artist declared. Every failure is a warning for the UI;
+/// the model keeps loading and the surviving imported expressions stay usable.
+///
+/// The display-name rules are the same ones motion groups use
+/// ([`normalize_group_name`]): trimmed, 1-64 characters, no separators or
+/// control characters.
+pub fn merge_imported_expressions(
+    native: Vec<LoadedExpression>,
+    imported: &[ImportedExpression],
+    warnings: &mut Vec<String>,
+) -> Vec<LoadedExpression> {
+    let mut merged = native;
+    let mut used: HashSet<String> = merged.iter().map(|item| item.name.to_lowercase()).collect();
+
+    for entry in imported {
+        if merged.len() >= MAX_EXPRESSIONS {
+            warnings.push(format!(
+                "model already has {MAX_EXPRESSIONS} expressions; remaining imported entries are ignored"
+            ));
+            break;
+        }
+        let Some(name) = normalize_group_name(&entry.name) else {
+            warnings.push(format!(
+                "ignored imported expression with invalid name {:?}",
+                entry.name
+            ));
+            continue;
+        };
+        let key = name.to_lowercase();
+        if used.contains(&key) {
+            warnings.push(format!(
+                "ignored imported expression '{name}': name already exists"
+            ));
+            continue;
+        }
+        let path = Path::new(&entry.file);
+        match std::fs::metadata(path) {
+            Ok(metadata) if !metadata.is_file() => {
+                warnings.push(format!("ignored imported expression '{name}': not a file"));
+                continue;
+            }
+            Ok(metadata) if metadata.len() > MAX_EXPRESSION_BYTES => {
+                warnings.push(format!(
+                    "ignored imported expression '{name}': larger than the {MAX_EXPRESSION_BYTES} byte cap"
+                ));
+                continue;
+            }
+            Ok(_) => {}
+            Err(_) => {
+                warnings.push(format!(
+                    "ignored imported expression '{name}': file is missing"
+                ));
+                continue;
+            }
+        }
+        match load_expression(path) {
+            Ok(expression) => {
+                used.insert(key);
+                merged.push(LoadedExpression::new(
+                    name,
+                    expression,
+                    ExpressionSource::Imported,
+                ));
+            }
+            Err(error) => warnings.push(format!(
+                "could not load imported expression '{name}': {error}"
+            )),
+        }
+    }
+    merged
 }
 
 /// Resolve a `model3.json` expression path against the model directory.
@@ -317,6 +423,59 @@ mod tests {
             loaded.expressions.last().unwrap().expression().parameters()[0].id(),
             "ParamMouthForm"
         );
+    }
+
+    #[test]
+    fn merges_imported_expressions_after_native_ones() {
+        let dir = temp_dir("merge");
+        write_expression(&dir, "expressions/smile.exp3.json", EXPRESSION);
+        write_expression(&dir, "imported/wink.exp3.json", EXPRESSION);
+        let model = model_with_expressions(&[("smile", "expressions/smile.exp3.json")]);
+        let native = load_expressions(&model, &dir).expressions;
+        let imported = vec![
+            ImportedExpression {
+                name: "Wink".to_string(),
+                file: dir.join("imported/wink.exp3.json").display().to_string(),
+            },
+            ImportedExpression {
+                name: "Smile".to_string(),
+                file: dir.join("imported/wink.exp3.json").display().to_string(),
+            },
+            ImportedExpression {
+                name: "  ".to_string(),
+                file: dir.join("imported/wink.exp3.json").display().to_string(),
+            },
+        ];
+
+        let mut warnings = Vec::new();
+        let merged = merge_imported_expressions(native, &imported, &mut warnings);
+
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].name(), "smile");
+        assert_eq!(merged[0].source(), ExpressionSource::Model);
+        assert_eq!(merged[1].name(), "Wink");
+        assert_eq!(merged[1].source(), ExpressionSource::Imported);
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings[0].contains("name already exists"));
+        assert!(warnings[1].contains("invalid name"));
+    }
+
+    #[test]
+    fn imported_expression_with_a_missing_file_is_skipped() {
+        let dir = temp_dir("merge-missing");
+        let model = model_with_expressions(&[]);
+        let native = load_expressions(&model, &dir).expressions;
+        let imported = vec![ImportedExpression {
+            name: "Gone".to_string(),
+            file: dir.join("imported/gone.exp3.json").display().to_string(),
+        }];
+
+        let mut warnings = Vec::new();
+        let merged = merge_imported_expressions(native, &imported, &mut warnings);
+
+        assert!(merged.is_empty());
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("file is missing"));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 import 'error.dart';
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'render/expression_import.dart';
 import 'render/frame_driver.dart';
 import 'render/motion_import.dart';
 import 'render/parameters.dart';
@@ -20,6 +21,12 @@ import 'render/texture_export.dart';
 /// invalid files before anything is written to disk.
 Future<MotionFileInfo> inspectMotion3({required List<int> data}) =>
     RustLib.instance.api.crateFrbApiInspectMotion3(data: data);
+
+/// Parse a Cubism `exp3.json` payload without modifying the expression library.
+/// Used by the import dialog to show parameter/fade metadata and reject invalid
+/// files before anything is written to disk.
+Future<ExpressionFileInfo> inspectExpression3({required List<int> data}) =>
+    RustLib.instance.api.crateFrbApiInspectExpression3(data: data);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RendererHandle>>
 abstract class RendererHandle implements RustOpaqueInterface {
@@ -80,6 +87,7 @@ abstract class RendererHandle implements RustOpaqueInterface {
   Future<ModelInfo> loadModel({
     required String path,
     required List<ImportedMotionGroup> importedMotions,
+    required List<ImportedExpression> importedExpressions,
   });
 
   // HINT: Make it `#[frb(sync)]` to let it become the default constructor of Dart class.
@@ -121,6 +129,13 @@ abstract class RendererHandle implements RustOpaqueInterface {
   /// rebuilt/dropped. Consumers must `DuplicateHandle` into their own
   /// scope and must never close Rust's original.
   Future<SharedTextureHandle> renderToTexture();
+
+  /// Replace only the imported expressions on the current model. This is
+  /// the hot path after import/rename/delete: no GPU resources are rebuilt.
+  /// Native expressions declared by `model3.json` are never touched.
+  Future<ExpressionSnapshot> replaceImportedExpressions({
+    required List<ImportedExpression> importedExpressions,
+  });
 
   /// Replace only the imported motion groups on the current model. This is
   /// the hot path after import/rename/delete: no GPU resources are rebuilt.

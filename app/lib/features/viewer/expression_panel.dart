@@ -13,6 +13,11 @@ class ExpressionPanel extends StatefulWidget {
     required this.onSelect,
     this.active,
     this.onClear,
+    this.importedExpressions = const {},
+    this.onImport,
+    this.onRename,
+    this.onDelete,
+    this.isImporting = false,
     this.emptyMessage = 'This model has no expressions.',
     this.scrollable = false,
     this.expand = false,
@@ -21,7 +26,8 @@ class ExpressionPanel extends StatefulWidget {
     this.onExpandToggle,
   });
 
-  /// Expression names declared by the model, in `model3.json` order.
+  /// Expression names shown in the list, in load order (model expressions
+  /// first, then imported ones).
   final List<String> expressions;
 
   /// Called with the tapped expression name.
@@ -32,6 +38,21 @@ class ExpressionPanel extends StatefulWidget {
 
   /// Fades out every active expression. Null hides the clear action.
   final VoidCallback? onClear;
+
+  /// Names in [expressions] supplied by the app-private expression library.
+  /// These rows get the `imported` badge and rename/delete actions.
+  final Set<String> importedExpressions;
+
+  /// Opens the expression import flow. Null hides the import action.
+  final VoidCallback? onImport;
+
+  /// Rename/delete actions are shown only for imported expressions when set.
+  final ValueChanged<String>? onRename;
+  final ValueChanged<String>? onDelete;
+
+  /// Shows a spinner in place of the import icon while a picker/import is
+  /// active.
+  final bool isImporting;
 
   /// Shown when [expressions] is empty (no expressions, or no model loaded).
   final String emptyMessage;
@@ -92,13 +113,19 @@ class ExpressionPanelState extends State<ExpressionPanel> {
             color: theme.colorScheme.primary,
           ),
           const SizedBox(width: 6),
-          Text(
-            'Expressions (${widget.expressions.length})',
-            style: theme.textTheme.bodySmall,
+          Expanded(
+            child: Text(
+              'Expressions (${widget.expressions.length})',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall,
+            ),
           ),
-          const Spacer(),
+          const SizedBox(width: 8),
           Text(
             'Tap to expand',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -110,7 +137,9 @@ class ExpressionPanelState extends State<ExpressionPanel> {
     final emptyBody = Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
       child: Text(
-        widget.emptyMessage,
+        widget.expressions.isEmpty && widget.onImport != null
+            ? 'No expressions yet. Import an .exp3.json file to add one.'
+            : widget.emptyMessage,
         style: theme.textTheme.bodySmall?.copyWith(
           color: theme.colorScheme.onSurfaceVariant,
         ),
@@ -184,6 +213,9 @@ class ExpressionPanelState extends State<ExpressionPanel> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final selected = widget.active == name;
+    final imported = widget.importedExpressions.contains(name);
+    final hasMenu =
+        imported && (widget.onRename != null || widget.onDelete != null);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -196,14 +228,14 @@ class ExpressionPanelState extends State<ExpressionPanel> {
             borderRadius: BorderRadius.circular(8),
             onTap: () => widget.onSelect(name),
             child: Container(
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              alignment: imported ? Alignment.centerLeft : Alignment.center,
+              padding: EdgeInsets.fromLTRB(16, 4, hasMenu ? 4 : 16, 4),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
                       name,
-                      textAlign: TextAlign.center,
+                      textAlign: imported ? TextAlign.start : TextAlign.center,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelLarge?.copyWith(
@@ -218,6 +250,43 @@ class ExpressionPanelState extends State<ExpressionPanel> {
                       Icons.check,
                       size: 18,
                       color: scheme.onPrimaryContainer,
+                    ),
+                  if (imported) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      'imported',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color:
+                            (selected
+                                    ? scheme.onPrimaryContainer
+                                    : scheme.onSecondaryContainer)
+                                .withValues(alpha: 0.65),
+                      ),
+                    ),
+                  ],
+                  if (hasMenu)
+                    PopupMenuButton<String>(
+                      tooltip: 'Imported expression actions',
+                      icon: const Icon(Icons.more_vert, size: 20),
+                      onSelected: (value) {
+                        if (value == 'rename') {
+                          widget.onRename?.call(name);
+                        } else if (value == 'delete') {
+                          widget.onDelete?.call(name);
+                        }
+                      },
+                      itemBuilder: (context) => [
+                        if (widget.onRename != null)
+                          const PopupMenuItem(
+                            value: 'rename',
+                            child: Text('Rename'),
+                          ),
+                        if (widget.onDelete != null)
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: Text('Delete'),
+                          ),
+                      ],
                     ),
                 ],
               ),
@@ -236,11 +305,26 @@ class ExpressionPanelState extends State<ExpressionPanel> {
         children: [
           const Icon(Icons.sentiment_satisfied_alt, size: 18),
           const SizedBox(width: 6),
-          Text(
-            'Expressions (${widget.expressions.length})',
-            style: theme.textTheme.labelLarge,
+          Expanded(
+            child: Text(
+              'Expressions (${widget.expressions.length})',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelLarge,
+            ),
           ),
-          const Spacer(),
+          if (widget.onImport != null)
+            IconButton(
+              tooltip: 'Import expressions',
+              icon: widget.isImporting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.file_upload_outlined, size: 20),
+              onPressed: widget.isImporting ? null : widget.onImport,
+            ),
           if (widget.onClear != null)
             IconButton(
               tooltip: 'Clear expression',

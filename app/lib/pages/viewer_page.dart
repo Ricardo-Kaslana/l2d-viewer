@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../bridge/immersive_channel.dart';
 import '../bridge/texture_android_channel.dart';
 import '../data/settings_repo.dart';
+import '../features/viewer/expression_import_flow.dart';
 import '../features/viewer/expression_panel.dart';
 import '../features/viewer/motion_import_flow.dart';
 import '../features/viewer/motion_panel.dart';
@@ -1760,6 +1761,8 @@ void _showControlSheet(
                             ExpressionPanel(
                               expressions: current.expressions,
                               active: current.activeExpression,
+                              importedExpressions: current.importedExpressions
+                                  .toSet(),
                               scrollable: true,
                               expand: true,
                               emptyMessage: current.isModelLoaded
@@ -1776,6 +1779,40 @@ void _showControlSheet(
                                     .read(rendererProvider.notifier)
                                     .clearExpressions();
                                 Navigator.of(sheetContext).pop();
+                              },
+                              onImport: current.isModelLoaded
+                                  ? () {
+                                      Navigator.of(sheetContext).pop();
+                                      if (!context.mounted) return;
+                                      unawaited(
+                                        runExpressionImportFlow(
+                                          context: context,
+                                          ref: ref,
+                                        ),
+                                      );
+                                    }
+                                  : null,
+                              onRename: (name) {
+                                Navigator.of(sheetContext).pop();
+                                if (!context.mounted) return;
+                                unawaited(
+                                  renameImportedExpression(
+                                    context: context,
+                                    ref: ref,
+                                    currentName: name,
+                                  ),
+                                );
+                              },
+                              onDelete: (name) {
+                                Navigator.of(sheetContext).pop();
+                                if (!context.mounted) return;
+                                unawaited(
+                                  deleteImportedExpression(
+                                    context: context,
+                                    ref: ref,
+                                    currentName: name,
+                                  ),
+                                );
                               },
                             ),
                             ParameterPanel(

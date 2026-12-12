@@ -119,6 +119,88 @@ void main() {
     expect(expanded, [false, true]);
   });
 
+  testWidgets('shows the import action and its empty hint', (tester) async {
+    var imports = 0;
+    await tester.pumpWidget(
+      _harness(
+        ExpressionPanel(
+          expressions: const [],
+          onSelect: (_) {},
+          onImport: () => imports++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('No expressions yet. Import an .exp3.json file to add one.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Import expressions'));
+    await tester.pumpAndSettle();
+    expect(imports, 1);
+  });
+
+  testWidgets('imported rows carry a badge and rename/delete actions', (
+    tester,
+  ) async {
+    final renamed = <String>[];
+    final deleted = <String>[];
+    await tester.pumpWidget(
+      _harness(
+        ExpressionPanel(
+          expressions: const ['Smile', 'Wink'],
+          importedExpressions: const {'Wink'},
+          onSelect: (_) {},
+          onRename: renamed.add,
+          onDelete: deleted.add,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('imported'), findsOneWidget);
+    // Only the imported row offers the overflow menu.
+    expect(find.byTooltip('Imported expression actions'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Imported expression actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    expect(renamed, ['Wink']);
+
+    await tester.tap(find.byTooltip('Imported expression actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(deleted, ['Wink']);
+  });
+
+  testWidgets('the import action shows a spinner while an import runs', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _harness(
+        ExpressionPanel(
+          expressions: const [],
+          onSelect: (_) {},
+          onImport: () {},
+          isImporting: true,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    final button = tester.widget<IconButton>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is IconButton && widget.tooltip == 'Import expressions',
+      ),
+    );
+    expect(button.onPressed, isNull);
+  });
+
   testWidgets('the expanding variant fits a flex parent without overflow', (
     tester,
   ) async {

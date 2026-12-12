@@ -9,12 +9,51 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Live2dRenderer>>
 abstract class Live2DRenderer implements RustOpaqueInterface {}
 
+/// Result of replacing the imported expressions on a loaded model.
+class ExpressionSnapshot {
+  final List<String> expressions;
+  final List<String> importedExpressions;
+
+  /// Name still playing after the refresh, if any. `None` when the refresh
+  /// removed the expression that was playing.
+  final String? activeExpression;
+  final List<String> warnings;
+
+  const ExpressionSnapshot({
+    required this.expressions,
+    required this.importedExpressions,
+    this.activeExpression,
+    required this.warnings,
+  });
+
+  @override
+  int get hashCode =>
+      expressions.hashCode ^
+      importedExpressions.hashCode ^
+      activeExpression.hashCode ^
+      warnings.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExpressionSnapshot &&
+          runtimeType == other.runtimeType &&
+          expressions == other.expressions &&
+          importedExpressions == other.importedExpressions &&
+          activeExpression == other.activeExpression &&
+          warnings == other.warnings;
+}
+
 class ModelInfo {
   final int version;
   final List<String> motionGroups;
 
-  /// Expression names declared by the model's `model3.json`, in file order.
+  /// Expression names declared by the model's `model3.json` and the
+  /// app-private expression library, in load order.
   final List<String> expressions;
+
+  /// Subset of `expressions` supplied by the app-private expression library.
+  final List<String> importedExpressions;
 
   /// Subset of `motion_groups` that came from the app-private motion
   /// library. The Viewer uses this to decorate imported rows and offer
@@ -25,6 +64,7 @@ class ModelInfo {
     required this.version,
     required this.motionGroups,
     required this.expressions,
+    required this.importedExpressions,
     required this.importedMotionGroups,
   });
 
@@ -33,6 +73,7 @@ class ModelInfo {
       version.hashCode ^
       motionGroups.hashCode ^
       expressions.hashCode ^
+      importedExpressions.hashCode ^
       importedMotionGroups.hashCode;
 
   @override
@@ -43,6 +84,7 @@ class ModelInfo {
           version == other.version &&
           motionGroups == other.motionGroups &&
           expressions == other.expressions &&
+          importedExpressions == other.importedExpressions &&
           importedMotionGroups == other.importedMotionGroups;
 }
 

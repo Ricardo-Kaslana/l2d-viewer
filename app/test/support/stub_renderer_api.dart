@@ -13,6 +13,7 @@ class StubRendererApi implements RendererApi {
   Future<ModelLoadResult> loadModel(
     String path, {
     List<MotionGroupInput> importedMotions = const [],
+    List<ExpressionInput> importedExpressions = const [],
   }) async {
     return const ModelLoadResult(motionGroups: []);
   }
@@ -22,6 +23,13 @@ class StubRendererApi implements RendererApi {
     List<MotionGroupInput> importedMotions,
   ) async {
     return const MotionGroupsResult(motionGroups: [], importedMotionGroups: []);
+  }
+
+  @override
+  Future<ExpressionsResult> replaceImportedExpressions(
+    List<ExpressionInput> importedExpressions,
+  ) async {
+    return const ExpressionsResult(expressions: [], importedExpressions: []);
   }
 
   @override

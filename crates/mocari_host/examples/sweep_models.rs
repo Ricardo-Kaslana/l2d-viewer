@@ -130,7 +130,7 @@ fn probe(
     frames: u32,
 ) -> Result<(u32, usize, usize), String> {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let info = handle.load_model(path.to_string_lossy().to_string(), Vec::new())?;
+        let info = handle.load_model(path.to_string_lossy().to_string(), Vec::new(), Vec::new())?;
         let groups = handle
             .get_motion_groups()
             .map_err(|error| error.to_string())?;
