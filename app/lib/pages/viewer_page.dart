@@ -141,6 +141,10 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
   /// the motion panel header and prevents duplicate pickers.
   bool _isImportingMotions = false;
 
+  /// True while the expression picker/import flow is active; shows a spinner
+  /// in the expression panel header and prevents duplicate pickers.
+  bool _isImportingExpressions = false;
+
   /// Keeps keyboard shortcuts alive while no-UI mode has removed the
   /// button that was previously focused.
   final FocusNode _shortcutFocusNode = FocusNode(
@@ -280,6 +284,16 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
       await runMotionImportFlow(context: context, ref: ref);
     } finally {
       if (mounted) setState(() => _isImportingMotions = false);
+    }
+  }
+
+  Future<void> _importExpressions() async {
+    if (_isImportingExpressions) return;
+    setState(() => _isImportingExpressions = true);
+    try {
+      await runExpressionImportFlow(context: context, ref: ref);
+    } finally {
+      if (mounted) setState(() => _isImportingExpressions = false);
     }
   }
 
@@ -1159,12 +1173,14 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
     );
   }
 
-  /// Column with motions + gesture controls (wide layout only).
+  /// Column with the motion and expression lists plus gesture controls
+  /// (wide layout only).
   ///
-  /// The column fills the full left-pane height. The [MotionPanel]
-  /// self-manages its own header (with collapse chevron) and bounded
-  /// height; gestures sit anchored at the bottom of the column without
-  /// scrolling the page. The narrow (Android portrait) layout does not
+  /// The column fills the full left-pane height. [MotionPanel] and
+  /// [ExpressionPanel] share one scrollable area above the gestures: each
+  /// list self-manages its header (with a collapse chevron), rows play
+  /// directly on tap, and gestures stay anchored at the bottom without
+  /// scrolling the sidebar. The narrow (Android portrait) layout does not
   /// use this — it overlays a compact floating bar and opens motions in
   /// a bottom sheet instead.
   Widget _controlColumn({
@@ -1181,7 +1197,7 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
       groups: renderer.motionGroups,
       importedGroups: renderer.importedMotionGroups.toSet(),
       onTap: notifier.triggerMotion,
-      onImport: hasModel && !_isImportingMotions ? _importMotions : null,
+      onImport: hasModel ? _importMotions : null,
       isImporting: _isImportingMotions,
       onRename: (name) => renameImportedMotionGroup(
         context: context,
@@ -1193,8 +1209,37 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
         ref: ref,
         currentName: name,
       ),
-      scrollable: scrollable,
-      expand: scrollable,
+      scrollable: false,
+    );
+
+    final expressionList = ExpressionPanel(
+      expressions: renderer.expressions,
+      active: renderer.activeExpression,
+      importedExpressions: renderer.importedExpressions.toSet(),
+      onSelect: notifier.playExpression,
+      onClear: notifier.clearExpressions,
+      onImport: hasModel ? _importExpressions : null,
+      isImporting: _isImportingExpressions,
+      emptyMessage: hasModel
+          ? 'This model has no expressions.'
+          : 'Load a model to see its expressions.',
+      onRename: (name) => renameImportedExpression(
+        context: context,
+        ref: ref,
+        currentName: name,
+      ),
+      onDelete: (name) => deleteImportedExpression(
+        context: context,
+        ref: ref,
+        currentName: name,
+      ),
+      scrollable: false,
+    );
+
+    final lists = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [motionList, expressionList],
     );
 
     final gestures = Column(
@@ -1255,16 +1300,6 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
                 icon: const Icon(Icons.tune),
                 label: const Text('Parameters'),
               ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: hasModel ? _showExpressionSheet : null,
-                icon: const Icon(Icons.sentiment_satisfied_alt),
-                label: Text(
-                  renderer.expressions.isEmpty
-                      ? 'Expressions'
-                      : 'Expressions (${renderer.expressions.length})',
-                ),
-              ),
               if (onHideUi != null) ...[
                 const SizedBox(height: 12),
                 Tooltip(
@@ -1289,13 +1324,18 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(child: motionList),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      physics: const ClampingScrollPhysics(),
+                      child: lists,
+                    ),
+                  ),
                   gestures,
                 ],
               )
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [motionList, const Spacer(), gestures],
+                children: [lists, const Spacer(), gestures],
               ),
       ),
     );

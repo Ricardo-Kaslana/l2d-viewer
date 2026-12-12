@@ -947,6 +947,65 @@ void main() {
   });
 
   testWidgets(
+    'wide sidebar lists expressions below motions and plays them inline',
+    (tester) async {
+      final api = _FakeRendererApi(
+        motionGroups: ['Idle'],
+        expressions: ['Smile', 'Sad'],
+      );
+      await tester.pumpWidget(
+        _harness(
+          rendererApi: api,
+          selectedModelPath: '/models/test/test_model.model3.json',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The standalone sidebar button is gone; the list replaces it.
+      expect(find.widgetWithText(OutlinedButton, 'Expressions'), findsNothing);
+      expect(find.text('Motions (1)'), findsOneWidget);
+      expect(find.text('Expressions (2)'), findsOneWidget);
+      expect(find.byTooltip('Collapse motion list'), findsOneWidget);
+      expect(find.byTooltip('Collapse expression list'), findsOneWidget);
+      expect(find.byTooltip('Import motions'), findsOneWidget);
+      expect(find.byTooltip('Import expressions'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Expressions (2)')).dy,
+        greaterThan(tester.getTopLeft(find.text('Motions (1)')).dy),
+      );
+
+      // Both lists play directly from their rows.
+      await tester.tap(find.text('Idle'));
+      await tester.pumpAndSettle();
+      expect(api.triggeredMotions, ['Idle']);
+
+      await tester.ensureVisible(find.text('Smile'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Smile'));
+      await tester.pumpAndSettle();
+      expect(api.playedExpressions, ['Smile']);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+
+      // The expression list collapses independently of the motion list.
+      await tester.ensureVisible(find.byTooltip('Collapse expression list'));
+      await tester.tap(find.byTooltip('Collapse expression list'));
+      await tester.pumpAndSettle();
+      expect(find.text('Smile'), findsNothing);
+      expect(find.text('Expressions (2)'), findsWidgets);
+      expect(find.text('Tap to expand'), findsOneWidget);
+      expect(find.text('Motions (1)'), findsOneWidget);
+
+      // Reopening the list keeps the active expression and can clear it.
+      await tester.tap(find.byTooltip('Expand expression list'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      await tester.tap(find.byTooltip('Clear expression'));
+      await tester.pumpAndSettle();
+      expect(api.clearExpressionCalls, 1);
+    },
+  );
+
+  testWidgets(
     'parameter tab in the control sheet pins a parameter through the bridge',
     (tester) async {
       tester.view.physicalSize = const Size(400, 800);

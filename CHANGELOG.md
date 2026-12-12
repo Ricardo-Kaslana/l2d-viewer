@@ -70,6 +70,13 @@ The project intends to use semantic versioning for tagged releases.
   corpus check. `--frames N` renders several frames per model to exercise the
   incremental update path. It found the glue defect fixed below.
 
+### Changed
+
+- The desktop viewer sidebar now lists expressions directly below the motion
+  list instead of behind an **Expressions** button in the Gestures section.
+  Expression rows play on tap and both lists can be collapsed independently;
+  the expression header keeps the import, clear, and collapse actions.
+
 ### Fixed
 
 - Changing motions no longer makes a limb vanish for a moment. Mocari resolved a

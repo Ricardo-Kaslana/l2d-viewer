@@ -38,10 +38,11 @@ enough. The two formats are not interchangeable.
 
 Expressions are the model's own: the Viewer loads every entry in
 `FileReferences.Expressions` (`Name` plus the relative `File` path) when the
-model loads and offers them in the **Expressions** tab. Files that are missing,
-malformed, larger than 1 MiB, or addressed outside the model directory are
-skipped with a log warning; the model still loads. Entries past the first 1024
-are ignored the same way. The `expression` array in
+model loads and offers them in the **Expressions** tab and, on desktop, in the
+sidebar list below the motion list. Files that are missing, malformed, larger
+than 1 MiB, or addressed outside the model directory are skipped with a log
+warning; the model still loads. Entries past the first 1024 are ignored the
+same way. The `expression` array in
 `manifest.json` is accepted for schema compatibility but the running model is
 driven by the model3 list, and expression files cannot be imported separately
 the way motions can.
@@ -89,16 +90,17 @@ pull request without documented redistribution rights.
 ## Importing custom expressions
 
 The Viewer can import user-supplied Cubism `*.exp3.json` files for the
-currently loaded model, from the **Expressions** tab's import action. Imported
-expressions are copied into the app-private expression library; the model
-directory and `model3.json` are never modified.
+currently loaded model, from the **Expressions** tab's import action or the
+desktop sidebar expression list's import action. Imported expressions are
+copied into the app-private expression library; the model directory and
+`model3.json` are never modified.
 
 - The library lives next to the motion library (`expression-library/v1` under
   the same app-data root), keyed by the model file, so imports are
   model-specific.
 - Each imported file becomes one named expression. Names can be renamed or
-  deleted from the Expressions tab; model-declared names are read-only and win
-  a collision case-insensitively.
+  deleted from the Expressions tab or the desktop sidebar expression list;
+  model-declared names are read-only and win a collision case-insensitively.
 - Files are validated before import: UTF-8 (a BOM is accepted), at most 1 MiB,
   at most 1024 parameter operations with non-empty ids and finite values, and
   the `Type` string is shown in the dialog. Rejected files are listed instead
