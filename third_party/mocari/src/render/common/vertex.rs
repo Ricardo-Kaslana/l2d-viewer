@@ -104,25 +104,6 @@ pub fn encode_vertices_from_drawable(mesh: &Moc3DrawableMesh, bytes: &mut Vec<u8
     }
 }
 
-/// Encodes a drawable mesh's vertices directly into a pre-sized slice.
-///
-/// `out` must be exactly `mesh.vertices().len() * DrawableVertex::STRIDE` bytes.
-pub fn encode_vertices_into(mesh: &Moc3DrawableMesh, out: &mut [u8]) {
-    let opacity = mesh.opacity();
-    let multiply = mesh.multiply_color();
-    let screen = mesh.screen_color();
-    for (index, vertex) in mesh.vertices().iter().enumerate() {
-        encode_vertex_into(
-            vertex.position(),
-            vertex.uv(),
-            opacity,
-            multiply,
-            screen,
-            &mut out[index * DrawableVertex::STRIDE..][..DrawableVertex::STRIDE],
-        );
-    }
-}
-
 /// Converts one raw MOC3 drawable vertex into a renderer-ready vertex.
 pub fn vertex_from_drawable_vertex(
     vertex: &Moc3DrawableVertex,
@@ -174,7 +155,7 @@ fn encode_vertex_into(
 /// Encodes `u16` mesh indices into native-endian bytes.
 pub fn encode_indices(indices: &[u16]) -> Vec<u8> {
     let mut bytes = vec![0; indices.len() * 2];
-    for (chunk, index) in bytes.chunks_exact_mut(2).zip(indices) {
+    for (chunk, index) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(indices) {
         chunk.copy_from_slice(&index.to_ne_bytes());
     }
 

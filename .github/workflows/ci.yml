@@ -55,6 +55,14 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev
       - run: cargo check --workspace --all-targets
 
+  vendor-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replay the Mocari patch series
+        run: bash scripts/vendor-mocari.sh --verify
+
   flutter-analyze:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -97,7 +105,7 @@ jobs:
       - uses: nttld/setup-ndk@v1
         id: setup-ndk
         with:
-          ndk-version: r26d
+          ndk-version: r27
       - name: Export NDK path
         run: echo "ANDROID_NDK_HOME=${{ steps.setup-ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
       - run: cd app && flutter pub get --enforce-lockfile

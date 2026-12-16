@@ -5,6 +5,7 @@
 //! separately so pan / zoom / reset work regardless of whether a model is
 //! loaded.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -13,20 +14,22 @@ use mocari::{
     assets::load_model_runtime,
     core::Matrix44,
     motion::load_motion,
-    render::wgpu::{
-        WgpuClippingPlan, WgpuClippingResources, WgpuLive2dRenderer, WgpuMaskRenderTarget,
-        WgpuMeshBuffers, WgpuTexture, WgpuTransform,
-    },
-    MotionPlayer,
+    render::wgpu::{WgpuLive2dRenderer, WgpuModelRenderer, WgpuTexture},
+    ModelAnimator, MotionPlayer, MotionPriority,
 };
 
 use crate::error::{HostError, LoadErrorKind, RenderErrorKind};
 use crate::render::device::{RenderContext, DEFAULT_FORMAT};
+use crate::render::expression_import::ImportedExpression;
+use crate::render::expressions::{
+    load_expressions, merge_imported_expressions, ExpressionSource, LoadedExpression,
+};
 use crate::render::fit::{fit_model_matrix, fit_model_scales, model_bounds};
 use crate::render::gesture::GestureSlot;
+use crate::render::look_at::LookAtSlot;
+use crate::render::motion_import::{load_group_motions, normalize_group_name, ImportedMotionGroup};
+use crate::render::parameters::{self, ParameterSnapshot};
 use crate::render::shared_offscreen::SharedOffscreenTexture;
-
-const MASK_SIZE: u32 = 256;
 
 /// Upper bound on the per-frame `dt` passed to `update_frame`.
 ///
@@ -58,6 +61,12 @@ pub struct Live2dRenderer {
     /// gesture updates from the full `render_to_texture` mutex hold that
     /// caused drag input to stall behind every render frame.
     pub(crate) gesture: Arc<Mutex<GestureSlot>>,
+    /// Latest pointer-driven gaze target, shared with the FRB control
+    /// surface through the same `Arc<Mutex<..>>`. Pointer samples arrive at
+    /// the hover rate, so they must not queue behind the 60Hz renderer
+    /// mutex; `update_frame` copies the target out once per frame. See
+    /// `render::look_at`.
+    pub(crate) look_at: Arc<Mutex<LookAtSlot>>,
     pub(crate) offscreen_texture: Option<SharedOffscreenTexture>,
     /// Explicit offscreen size used by `render_to_texture` when there
     /// is no surface (headless). When `Some`, it takes precedence over
@@ -73,19 +82,39 @@ pub struct Live2dRenderer {
     /// in `update_frame` — an abnormal state would otherwise spam the
     /// log at 60Hz.
     update_mesh_warn_count: u32,
-    /// Throttle counter for `update_clipping_resources` errors in
-    /// `update_frame` (same 60Hz spam concern as above).
-    clipping_warn_count: u32,
+    /// Throttle counter for failed model-renderer resizes. A failed resize is
+    /// retried on the next frame, so without the counter a persistent failure
+    /// would log at 60Hz.
+    model_resize_warn_count: u32,
 }
 
 pub struct Stage {
     pub runtime: mocari::ModelRuntime,
     pub textures: Vec<WgpuTexture>,
-    pub meshes: WgpuMeshBuffers,
-    pub clipping: WgpuClippingResources,
-    pub mask: WgpuMaskRenderTarget,
-    pub transform: WgpuTransform,
-    pub motion_player: Option<MotionPlayer>,
+    /// Mocari's model renderer: owns mesh buffers, clipping masks, and the
+    /// offscreen compositor, and draws the whole model into a target view.
+    pub model: WgpuModelRenderer,
+    /// Target size the model renderer was last sized for. `sync_model_size`
+    /// re-sizes it when the shared texture or surface size changes.
+    pub model_size: (u32, u32),
+    /// `fit * gesture`, composed analytically on the CPU and uploaded by the
+    /// model renderer each frame.
+    pub fit_matrix: Matrix44,
+    /// Mocari's animation pipeline: motion manager, procedural controllers,
+    /// expression manager, and the ordered runtime update.
+    pub animator: ModelAnimator,
+    /// Native group index the idle animation resumes from after a triggered
+    /// motion ends. `None` when the model ships no motions.
+    pub idle_group_index: Option<usize>,
+    /// Expressions declared by the model's `model3.json` and loaded once at
+    /// model load, followed by the entries of the app-private expression
+    /// library. Playing one clones its parsed data into the animator's
+    /// expression manager, which owns the fade and blend state.
+    pub expressions: Vec<LoadedExpression>,
+    /// Name of the expression most recently started through
+    /// [`Live2dRenderer::play_expression`]. Used to decide whether a library
+    /// refresh removed the playing expression.
+    pub active_expression: Option<String>,
     pub motion_groups: Vec<MotionGroupCache>,
     pub motion_group_index: usize,
     pub fit_scale_x: f32,
@@ -101,15 +130,50 @@ pub struct Stage {
     pub rest_bounds: Option<(f32, f32, f32, f32)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MotionGroupSource {
+    /// Declared by the model's own `model3.json`.
+    Model,
+    /// Supplied by the app-private motion library.
+    Imported,
+}
+
 pub struct MotionGroupCache {
     pub name: String,
     pub motions: Vec<mocari::json::Motion3>,
     pub file_index: usize,
+    pub source: MotionGroupSource,
 }
 
 pub struct ModelInfo {
     pub version: u32,
     pub motion_groups: Vec<String>,
+    /// Expression names declared by the model's `model3.json` and the
+    /// app-private expression library, in load order.
+    pub expressions: Vec<String>,
+    /// Subset of `expressions` supplied by the app-private expression library.
+    pub imported_expressions: Vec<String>,
+    /// Subset of `motion_groups` that came from the app-private motion
+    /// library. The Viewer uses this to decorate imported rows and offer
+    /// rename/delete actions.
+    pub imported_motion_groups: Vec<String>,
+}
+
+/// Result of replacing the imported motion groups on a loaded model.
+pub struct MotionGroupsSnapshot {
+    pub motion_groups: Vec<String>,
+    pub imported_motion_groups: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Result of replacing the imported expressions on a loaded model.
+pub struct ExpressionSnapshot {
+    pub expressions: Vec<String>,
+    pub imported_expressions: Vec<String>,
+    /// Name still playing after the refresh, if any. `None` when the refresh
+    /// removed the expression that was playing.
+    pub active_expression: Option<String>,
+    pub warnings: Vec<String>,
 }
 
 impl Live2dRenderer {
@@ -128,6 +192,7 @@ impl Live2dRenderer {
             renderer,
             stage: None,
             gesture: Arc::new(Mutex::new(GestureSlot::new())),
+            look_at: Arc::new(Mutex::new(LookAtSlot::new())),
             offscreen_texture: None,
             offscreen_size: None,
             last_frame_time: None,
@@ -138,7 +203,7 @@ impl Live2dRenderer {
                 a: 1.0,
             },
             update_mesh_warn_count: 0,
-            clipping_warn_count: 0,
+            model_resize_warn_count: 0,
         })
     }
 
@@ -149,6 +214,29 @@ impl Live2dRenderer {
     /// so a headless renderer sized via `set_offscreen_size` gets a
     /// correct fit on first load instead of a degenerate 1×1.
     pub fn load_model(&mut self, path: &Path) -> Result<ModelInfo, HostError> {
+        self.load_model_with_imports(path, &[], &[])
+    }
+
+    /// Load a model and merge the supplied app-private motion groups with the
+    /// model's own `model3.json` groups. Import failures are non-fatal: the
+    /// model still loads and the failing entries are logged.
+    pub fn load_model_with_motions(
+        &mut self,
+        path: &Path,
+        imported_motions: &[ImportedMotionGroup],
+    ) -> Result<ModelInfo, HostError> {
+        self.load_model_with_imports(path, imported_motions, &[])
+    }
+
+    /// Load a model and merge both app-private libraries with what the model
+    /// declares. Imported expressions can never shadow a native expression
+    /// name; imported motions cannot shadow a native motion group.
+    pub fn load_model_with_imports(
+        &mut self,
+        path: &Path,
+        imported_motions: &[ImportedMotionGroup],
+        imported_expressions: &[ImportedExpression],
+    ) -> Result<ModelInfo, HostError> {
         log::info!("[live2d] renderer.load_model: path={}", path.display());
         let (win_w, win_h) = self
             .offscreen_size
@@ -170,7 +258,6 @@ impl Live2dRenderer {
         log::info!("[live2d] model loaded, creating textures...");
         let rt = loaded.runtime().clone();
         let model_dir = loaded.model_dir().map(|p| p.to_path_buf());
-        let meshes = rt.meshes().to_vec();
 
         let textures: Vec<_> = loaded
             .textures()
@@ -191,32 +278,25 @@ impl Live2dRenderer {
                 HostError::Render(RenderErrorKind::Wgpu(format!("texture: {e}")))
             })?;
 
-        log::info!("[live2d] creating mesh buffers...");
-        let mesh = WgpuMeshBuffers::from_drawables(&self.device, &meshes)
-            .ok_or_else(|| HostError::Load(LoadErrorKind::MissingFile("no drawables".into())))?;
-
-        log::info!("[live2d] creating clipping resources...");
-        let mut cp = WgpuClippingPlan::from_mesh_buffers(&mesh);
-        cp.assign_single_texture_layouts().map_err(|e| {
-            HostError::Render(RenderErrorKind::Wgpu(format!("clipping layout: {e}")))
-        })?;
-        cp.prepare_single_texture_masks(&mesh).map_err(|e| {
-            HostError::Render(RenderErrorKind::Wgpu(format!("clipping masks: {e}")))
-        })?;
-        let clip = self
-            .renderer
-            .create_clipping_resources(&self.device, &cp)
-            .map_err(|e| HostError::Render(RenderErrorKind::Wgpu(format!("clipping: {e}"))))?;
-        let mask = self
-            .renderer
-            .create_mask_render_target(&self.device, MASK_SIZE)
-            .map_err(|e| HostError::Render(RenderErrorKind::Wgpu(format!("mask: {e}"))))?;
+        log::info!("[live2d] creating model renderer (meshes, masks, offscreens)...");
+        // The offscreen path always renders into a `DEFAULT_FORMAT` shared
+        // texture; a surface (Android) renders with the configured swapchain
+        // format. They match unless the adapter rejected `DEFAULT_FORMAT`.
+        let target_format = self
+            .surface_config
+            .as_ref()
+            .map(|config| config.format)
+            .unwrap_or(DEFAULT_FORMAT);
+        let model = WgpuModelRenderer::new(&self.device, &rt, target_format, win_w, win_h)
+            .map_err(|e| {
+                log::error!("[live2d] model renderer creation failed: {e}");
+                HostError::Render(RenderErrorKind::Wgpu(format!("model renderer: {e}")))
+            })?;
 
         log::info!("[live2d] computing fit matrix...");
-        let fit = fit_model_matrix(&meshes, win_w, win_h);
-        let rest_bounds = model_bounds(&meshes);
+        let fit = fit_model_matrix(rt.meshes(), win_w, win_h);
+        let rest_bounds = model_bounds(rt.meshes());
         let fit_center = rest_bounds.map(|(_, _, cx, cy)| (cx, cy));
-        let xform = self.renderer.create_transform(&self.device, &fit);
 
         let base = model_dir
             .as_deref()
@@ -235,29 +315,88 @@ impl Live2dRenderer {
                     name: name.clone(),
                     motions: files,
                     file_index: 0,
+                    source: MotionGroupSource::Model,
                 });
             }
         }
 
-        let motion_group_index = motion_groups
+        // Default playback only considers model-native groups: imported
+        // motions should never silently steal the initial idle animation.
+        let native_group_count = motion_groups.len();
+        let mut import_warnings = Vec::new();
+        append_imported_motion_groups(&mut motion_groups, imported_motions, &mut import_warnings);
+        for warning in &import_warnings {
+            log::warn!("[live2d] load_model: {warning}");
+        }
+
+        // Expressions come from the model's own `model3.json`, then from the
+        // app-private expression library. Broken entries on either side are
+        // skipped with a warning, so one bad file cannot fail an otherwise
+        // loadable model (same policy as the motion groups).
+        let loaded_expressions = load_expressions(rt.model(), base);
+        for warning in &loaded_expressions.warnings {
+            log::warn!("[live2d] load_model: {warning}");
+        }
+        let mut expression_warnings = Vec::new();
+        let expressions = merge_imported_expressions(
+            loaded_expressions.expressions,
+            imported_expressions,
+            &mut expression_warnings,
+        );
+        for warning in &expression_warnings {
+            log::warn!("[live2d] load_model: {warning}");
+        }
+        let expression_names = expressions
+            .iter()
+            .map(|expression| expression.name().to_string())
+            .collect();
+        let imported_expression_names = expressions
+            .iter()
+            .filter(|expression| expression.source() == ExpressionSource::Imported)
+            .map(|expression| expression.name().to_string())
+            .collect();
+
+        let motion_group_index = motion_groups[..native_group_count]
             .iter()
             .position(|g| g.name == "idle")
             .unwrap_or(0);
-        let player = motion_groups
-            .get(motion_group_index)
-            .and_then(|g| g.motions.first().map(|md| MotionPlayer::new(md.clone())));
+        let idle_group_index = (native_group_count > 0).then_some(motion_group_index);
+        // The procedural controllers match Mocari's own example and the Cubism
+        // viewer: blink and breath are always on, look-at stays centred until
+        // the host feeds it a pointer target. Each controller is a no-op when
+        // the model has no matching parameter group.
+        let mut animator = ModelAnimator {
+            eye_blink: Some(mocari::EyeBlink::default()),
+            breath: Some(mocari::Breath::default()),
+            look_at: Some(mocari::LookAt::default()),
+            ..Default::default()
+        };
+        if let Some(index) = idle_group_index {
+            if let Some(motion) = motion_groups.get(index).and_then(|g| g.motions.first()) {
+                animator
+                    .motions
+                    .play(MotionPlayer::new(motion.clone()), MotionPriority::Idle);
+            }
+        }
 
         let version = rt.model().version();
         let motion_group_names = motion_groups.iter().map(|g| g.name.clone()).collect();
+        let imported_group_names = motion_groups
+            .iter()
+            .filter(|g| g.source == MotionGroupSource::Imported)
+            .map(|g| g.name.clone())
+            .collect();
 
         self.stage = Some(Stage {
             runtime: rt,
             textures,
-            meshes: mesh,
-            clipping: clip,
-            mask,
-            transform: xform,
-            motion_player: player,
+            model,
+            model_size: (win_w, win_h),
+            fit_matrix: fit,
+            animator,
+            idle_group_index,
+            expressions,
+            active_expression: None,
             motion_groups,
             motion_group_index,
             fit_scale_x: fit.scale_x(),
@@ -276,11 +415,93 @@ impl Live2dRenderer {
                 g.update_fit(stage.fit_scale_x, stage.fit_scale_y, stage.fit_center);
             }
         }
+        // A new model starts with a centred gaze: the previous model's target
+        // says nothing about this one, and no pointer sample is guaranteed
+        // until the next hover.
+        if let Ok(mut target) = self.look_at.lock() {
+            target.reset();
+        }
 
         Ok(ModelInfo {
             version,
             motion_groups: motion_group_names,
+            expressions: expression_names,
+            imported_expressions: imported_expression_names,
+            imported_motion_groups: imported_group_names,
         })
+    }
+
+    /// Replace the imported groups on the currently loaded model without
+    /// rebuilding textures/meshes/clipping resources. Used after an import,
+    /// rename, or delete. Model-native groups are never touched.
+    pub fn replace_imported_motions(
+        &mut self,
+        imported_motions: &[ImportedMotionGroup],
+    ) -> MotionGroupsSnapshot {
+        let Some(stage) = self.stage.as_mut() else {
+            return MotionGroupsSnapshot {
+                motion_groups: Vec::new(),
+                imported_motion_groups: Vec::new(),
+                warnings: vec!["no model loaded".to_string()],
+            };
+        };
+
+        let active_name = stage
+            .motion_groups
+            .get(stage.motion_group_index)
+            .map(|g| g.name.clone());
+        stage
+            .motion_groups
+            .retain(|g| g.source == MotionGroupSource::Model);
+
+        let mut warnings = Vec::new();
+        append_imported_motion_groups(&mut stage.motion_groups, imported_motions, &mut warnings);
+        for warning in &warnings {
+            log::warn!("[live2d] replace_imported_motions: {warning}");
+        }
+
+        let active_index = active_name
+            .as_deref()
+            .and_then(|name| stage.motion_groups.iter().position(|g| g.name == name));
+        match active_index {
+            Some(index) => stage.motion_group_index = index,
+            None => {
+                // The active imported group disappeared (or no group was
+                // active). Fall back to the model's idle group; if the model
+                // has no motions at all, stay at index 0 and clear the
+                // player rather than leaving a dangling player for a deleted
+                // group.
+                let fallback = stage
+                    .motion_groups
+                    .iter()
+                    .position(|g| g.name == "idle")
+                    .unwrap_or(0);
+                stage.motion_group_index = fallback;
+                stage.animator.motions.stop_all();
+                let motion = stage
+                    .motion_groups
+                    .get(fallback)
+                    .filter(|g| g.source == MotionGroupSource::Model)
+                    .and_then(|g| g.motions.first().cloned());
+                if let Some(motion) = motion {
+                    stage
+                        .animator
+                        .motions
+                        .play(MotionPlayer::new(motion), MotionPriority::Idle);
+                }
+            }
+        }
+
+        MotionGroupsSnapshot {
+            motion_groups: stage.motion_groups.iter().map(|g| g.name.clone()).collect(),
+            imported_motion_groups: stage
+                .motion_groups
+                .iter()
+                .filter(|g| g.source == MotionGroupSource::Imported)
+                .map(|g| g.name.clone())
+                .collect(),
+            warnings,
+        }
     }
 
     /// Return the names of every loaded motion group.
@@ -289,6 +510,66 @@ impl Live2dRenderer {
             .as_ref()
             .map(|s| s.motion_groups.iter().map(|g| g.name.clone()).collect())
             .unwrap_or_default()
+    }
+
+    /// Replace the imported expressions on the loaded model without rebuilding
+    /// textures, meshes, or clipping resources. Native expressions are never
+    /// touched.
+    ///
+    /// If the playing expression came from the library and the refresh removed
+    /// it (a delete, or a rename that changed its name), playback is stopped so
+    /// the runtime cannot keep applying an expression the UI no longer offers.
+    pub fn replace_imported_expressions(
+        &mut self,
+        imported_expressions: &[ImportedExpression],
+    ) -> ExpressionSnapshot {
+        let Some(stage) = self.stage.as_mut() else {
+            return ExpressionSnapshot {
+                expressions: Vec::new(),
+                imported_expressions: Vec::new(),
+                active_expression: None,
+                warnings: vec!["no model loaded".to_string()],
+            };
+        };
+
+        let native: Vec<LoadedExpression> = stage
+            .expressions
+            .iter()
+            .filter(|expression| expression.source() == ExpressionSource::Model)
+            .cloned()
+            .collect();
+        let mut warnings = Vec::new();
+        stage.expressions = merge_imported_expressions(native, imported_expressions, &mut warnings);
+        for warning in &warnings {
+            log::warn!("[live2d] replace_imported_expressions: {warning}");
+        }
+
+        if let Some(active) = stage.active_expression.clone() {
+            let still_present = stage
+                .expressions
+                .iter()
+                .any(|expression| expression.name() == active);
+            if !still_present {
+                stage.animator.expressions.stop_all();
+                stage.active_expression = None;
+            }
+        }
+
+        ExpressionSnapshot {
+            expressions: stage
+                .expressions
+                .iter()
+                .map(|expression| expression.name().to_string())
+                .collect(),
+            imported_expressions: stage
+                .expressions
+                .iter()
+                .filter(|expression| expression.source() == ExpressionSource::Imported)
+                .map(|expression| expression.name().to_string())
+                .collect(),
+            active_expression: stage.active_expression.clone(),
+            warnings,
+        }
     }
 
     /// Start playing the first motion in the named group, if it exists.
@@ -300,10 +581,50 @@ impl Live2dRenderer {
             return;
         };
         stage.motion_group_index = idx;
-        let g = &stage.motion_groups[idx];
-        if let Some(md) = g.motions.first() {
-            stage.motion_player = Some(MotionPlayer::new(md.clone()));
+        let motion = stage.motion_groups[idx].motions.first().cloned();
+        if let Some(motion) = motion {
+            stage
+                .animator
+                .motions
+                .play(MotionPlayer::new(motion), MotionPriority::Normal);
         }
+    }
+
+    /// Start the named expression.
+    ///
+    /// Unknown names are ignored with a warning: a caller can hold a stale
+    /// selection across a model reload, and that must not fail the request.
+    /// The expression manager fades out whatever is active and blends the new
+    /// one in over the fade times its file declares.
+    pub fn play_expression(&mut self, name: &str) {
+        let Some(stage) = self.stage.as_mut() else {
+            return;
+        };
+        let found = stage
+            .expressions
+            .iter()
+            .find(|expression| expression.name() == name)
+            .map(|expression| {
+                (
+                    expression.name().to_string(),
+                    expression.expression().clone(),
+                )
+            });
+        let Some((name, expression)) = found else {
+            log::warn!("[live2d] play_expression: unknown expression `{name}`");
+            return;
+        };
+        stage.animator.expressions.play(expression);
+        stage.active_expression = Some(name);
+    }
+
+    /// Fade out every active expression.
+    pub fn clear_expressions(&mut self) {
+        let Some(stage) = self.stage.as_mut() else {
+            return;
+        };
+        stage.animator.expressions.stop_all();
+        stage.active_expression = None;
     }
 
     /// Cycle to the next motion file / group, exactly like a left-click in the
@@ -315,30 +636,117 @@ impl Live2dRenderer {
         if stage.motion_groups.is_empty() {
             return;
         }
-        let g = &mut stage.motion_groups[stage.motion_group_index];
-        g.file_index += 1;
-        if g.file_index >= g.motions.len() {
-            g.file_index = 0;
-            stage.motion_group_index = (stage.motion_group_index + 1) % stage.motion_groups.len();
+        let (group_index, file_index) =
+            advance_motion_cursor(&mut stage.motion_groups, stage.motion_group_index);
+        stage.motion_group_index = group_index;
+        let motion = stage.motion_groups[group_index].motions[file_index].clone();
+        stage
+            .animator
+            .motions
+            .play(MotionPlayer::new(motion), MotionPriority::Normal);
+    }
+
+    // ------------------------------------------------------------------
+    // Parameter panel (manual overrides + repeat flags)
+    // ------------------------------------------------------------------
+
+    /// Snapshot of the loaded model's parameters, in model order.
+    ///
+    /// Empty before a model is loaded. Values are read between frames, so
+    /// they reflect the last evaluated frame, not a half-updated state.
+    pub fn parameters(&self) -> Vec<ParameterSnapshot> {
+        match self.stage.as_ref() {
+            Some(stage) => parameters::snapshot(&stage.runtime),
+            None => Vec::new(),
         }
-        let g = &stage.motion_groups[stage.motion_group_index];
-        let md = g.motions[g.file_index].clone();
-        stage.motion_player = Some(MotionPlayer::new(md));
+    }
+
+    /// Pin a parameter to a normalized slider position (`0.0..=1.0`).
+    ///
+    /// Mocari maps the position onto the model's declared range (and honors
+    /// the parameter's repeat flag) before storing the override, so the panel
+    /// never has to know the model's units. Returns `false` when no model is
+    /// loaded or the index/position is invalid.
+    pub fn set_parameter_override(&mut self, index: u32, normalized: f32) -> bool {
+        let Some(stage) = self.stage.as_mut() else {
+            return false;
+        };
+        stage
+            .runtime
+            .set_parameter_override_normalized_by_index(index as usize, normalized)
+    }
+
+    /// Release one parameter's pin. The next frame evaluates it normally.
+    pub fn clear_parameter_override(&mut self, index: u32) {
+        if let Some(stage) = self.stage.as_mut() {
+            stage
+                .runtime
+                .clear_parameter_override_by_index(index as usize);
+        }
+    }
+
+    /// Release every parameter pin (the panel's "reset all").
+    pub fn clear_parameter_overrides(&mut self) {
+        if let Some(stage) = self.stage.as_mut() {
+            stage.runtime.clear_parameter_overrides();
+        }
+    }
+
+    /// Override one parameter's repeat flag: `Some(true)` wraps out-of-range
+    /// values around its range, `Some(false)` clamps, `None` restores the
+    /// model's authored flag.
+    pub fn set_parameter_repeat(&mut self, index: u32, repeat: Option<bool>) -> bool {
+        let Some(stage) = self.stage.as_mut() else {
+            return false;
+        };
+        // Mocari addresses repeat by id; the panel works in model-order
+        // indices so it does not have to guess which ids are present.
+        let Some(id) = stage.runtime.parameter_ids().get(index as usize).cloned() else {
+            return false;
+        };
+        stage.runtime.set_parameter_repeat(&id, repeat)
+    }
+
+    /// Override the repeat flag for every parameter at once, or restore the
+    /// model's authored flags with `None`.
+    pub fn set_model_repeat_override(&mut self, repeat: Option<bool>) {
+        if let Some(stage) = self.stage.as_mut() {
+            stage.runtime.set_model_repeat_override(repeat);
+        }
+    }
+
+    /// Release every manual parameter setting: pins, per-parameter repeat
+    /// overrides, and the model-wide repeat override (the panel's "reset
+    /// all").
+    ///
+    /// Mocari has no bulk "clear repeat overrides" call, so this walks the id
+    /// list once. The clone keeps the runtime borrow in a single mutable
+    /// scope; the panel only calls this on an explicit reset, never per frame.
+    pub fn clear_parameter_settings(&mut self) {
+        let Some(stage) = self.stage.as_mut() else {
+            return;
+        };
+        stage.runtime.clear_parameter_overrides();
+        stage.runtime.set_model_repeat_override(None);
+        let ids = stage.runtime.parameter_ids().to_vec();
+        for id in &ids {
+            stage.runtime.set_parameter_repeat(id, None);
+        }
     }
 
     // ------------------------------------------------------------------
     // Internal helpers used by a future render loop
     // ------------------------------------------------------------------
 
-    /// Recompute the fit matrix and update the GPU transform.  Call this after
-    /// a surface resize or when attaching a new surface.
+    /// Recompute the fit matrix from the rest-pose bounds. Call this after a
+    /// surface resize or when attaching a new surface.
     ///
-    /// Uses the rest-pose bounds cached at load time instead of scanning
-    /// the current (possibly deformed) meshes: no mesh clone, no new
-    /// uniform buffer — the existing transform is updated in place. The
-    /// fit is therefore deterministic for a given surface size regardless
-    /// of the animation pose at resize time.
+    /// Uses the bounds cached at load time instead of scanning the current
+    /// (possibly deformed) meshes, so the fit is deterministic for a given
+    /// surface size regardless of the animation pose at resize time. The model
+    /// renderer uploads `fit_matrix` when it draws.
     pub(crate) fn recompute_fit(&mut self, width: u32, height: u32) {
+        self.sync_model_size(width, height);
         let Some(stage) = self.stage.as_mut() else {
             return;
         };
@@ -359,7 +767,7 @@ impl Live2dRenderer {
         stage.fit_scale_y = m.scale_y();
         stage.fit_tx = m.as_slice()[12];
         stage.fit_ty = m.as_slice()[13];
-        stage.transform.update_matrix(&self.queue, &m);
+        stage.fit_matrix = m;
         // Keep the shared gesture slot in sync with the new fit so
         // pan/zoom from the FRB handle use the post-resize scalars.
         if let Ok(mut g) = self.gesture.lock() {
@@ -367,8 +775,9 @@ impl Live2dRenderer {
         }
     }
 
-    /// Compose `M_fit * gesture` analytically and upload the result to the
-    /// GPU transform buffer.  Call this each frame before drawing.
+    /// Compose `M_fit * gesture` analytically into `Stage::fit_matrix`, which the
+    /// model renderer uploads when it draws. Call this each frame before
+    /// drawing.
     pub(crate) fn update_composite_transform(&mut self) {
         let Some(stage) = self.stage.as_mut() else {
             return;
@@ -393,36 +802,51 @@ impl Live2dRenderer {
         let mut m = Matrix44::identity();
         m.scale(sx, sy);
         m.translate(tx, ty);
-        stage.transform.update_matrix(&self.queue, &m);
+        stage.fit_matrix = m;
     }
 
     // ------------------------------------------------------------------
     // Frame update + render helpers
     // ------------------------------------------------------------------
 
-    /// Advance motion, physics, and deformable meshes, then update GPU buffers.
+    /// Advance motions, controllers, physics, pose, and the deformable meshes
+    /// for one frame. The model renderer writes the GPU buffers when it draws.
     fn update_frame(&mut self, dt: f32) -> Result<(), HostError> {
+        // Copy the pointer target out of the shared slot before borrowing the
+        // stage. The control surface only holds this lock for a scalar write,
+        // so this never waits on a frame; the reverse direction (pointer input
+        // waiting on the renderer mutex) is what `render::look_at` avoids.
+        let look_at_target = self
+            .look_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .target();
         let stage = self
             .stage
             .as_mut()
             .ok_or(HostError::Render(RenderErrorKind::NoModel))?;
 
-        // Motion player tick + apply
-        if let Some(ref mut player) = stage.motion_player {
-            player.tick(dt);
-            player.apply(&mut stage.runtime);
+        // Feed the gaze before the animator runs so this frame uses the
+        // freshest pointer sample. Models without the standard angle/eyeball
+        // parameter groups have no `LookAt` controller and ignore it.
+        if let Some(look_at) = stage.animator.look_at.as_mut() {
+            look_at.set_target(look_at_target[0], look_at_target[1]);
         }
 
-        // Pose fade must run after motion (it reads the parameters motion
-        // just wrote) so pose3 groups swap variants instead of drawing
-        // every member at once.
-        stage.runtime.apply_pose(dt);
-
-        // Physics evaluates oscillators over current parameter values.
-        stage.runtime.apply_physics(dt);
-
-        // Rebuild deformable meshes after motion/physics wrote parameters.
-        if stage.runtime.update_meshes().is_none() {
+        // Mocari's animator owns the ordered update sequence: reset to model
+        // defaults, apply queued motions, run the procedural controllers (eye
+        // blink, breath, look-at), apply overrides, physics, pose, and finally
+        // rebuild the meshes. Do not hand-sequence runtime calls here again.
+        let animator_failed = stage.animator.update(&mut stage.runtime, dt).is_none();
+        if stage.animator.motions.is_empty() {
+            // Resume the idle loop once a triggered motion has finished.
+            play_idle_motion(
+                &mut stage.animator,
+                &stage.motion_groups,
+                stage.idle_group_index,
+            );
+        }
+        if animator_failed {
             self.update_mesh_warn_count += 1;
             if self.update_mesh_warn_count == 1 || self.update_mesh_warn_count.is_multiple_of(300) {
                 log::warn!(
@@ -433,130 +857,75 @@ impl Live2dRenderer {
             }
         }
 
-        // Update GPU vertex/index buffers and refresh clipping if bounds changed.
-        let meshes = stage.runtime.meshes();
-        let up = stage.meshes.update_drawables(&self.queue, meshes);
-        if let Ok(ref info) = up {
-            if info.bounds_changed() || info.visibility_changed() {
-                let mut cp = WgpuClippingPlan::from_mesh_buffers(&stage.meshes);
-                if let Err(e) = cp.assign_single_texture_layouts() {
-                    log::warn!(
-                        "[live2d] update_frame: assign_single_texture_layouts failed: {e:?}"
-                    );
-                }
-                if let Err(e) = cp.prepare_single_texture_masks(&stage.meshes) {
-                    log::warn!("[live2d] update_frame: prepare_single_texture_masks failed: {e:?}");
-                }
-                // Bounds change on virtually every animation frame, so this
-                // runs at ~60Hz. Prefer the in-place uniform/bind-group
-                // update (zero allocation); it returns `Ok(false)` when the
-                // clipping structure no longer matches (mask count / layout
-                // changed) — only then pay for a full rebuild.
-                let updated = match self.renderer.update_clipping_resources(
-                    &self.queue,
-                    &mut stage.clipping,
-                    &cp,
-                ) {
-                    Ok(updated) => updated,
-                    Err(e) => {
-                        self.clipping_warn_count += 1;
-                        if self.clipping_warn_count == 1
-                            || self.clipping_warn_count.is_multiple_of(300)
-                        {
-                            log::warn!(
-                                "[live2d] update_frame: update_clipping_resources failed \
-                                 ({} occurrences so far): {e:?}",
-                                self.clipping_warn_count
-                            );
-                        }
-                        false
-                    }
-                };
-                if !updated {
-                    match self.renderer.create_clipping_resources(&self.device, &cp) {
-                        Ok(cr) => stage.clipping = cr,
-                        Err(e) => {
-                            log::warn!(
-                                "[live2d] update_frame: create_clipping_resources failed: {e:?}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
-        // Compose fit * gesture and upload to GPU.
+        // Compose fit * gesture. The model renderer uploads the vertex
+        // buffers, recomputes clipping bounds, and composites offscreens when
+        // it draws.
         self.update_composite_transform();
 
         Ok(())
     }
 
-    /// Execute the two-pass render (mask + model) into `target_view`.
-    fn render_passes(
-        &self,
+    /// Draw the model into `target_view`.
+    ///
+    /// Mocari's `WgpuModelRenderer` owns mesh buffers, clipping masks, and the
+    /// offscreen compositor. It draws the mask passes before the model and
+    /// composites nested offscreen groups into the target, so the host no
+    /// longer drives individual passes. The single copy into the shared
+    /// texture stays in `render_to_texture_submit`.
+    ///
+    /// An associated function rather than a method so callers can hold a
+    /// borrow of another `Live2dRenderer` field (the shared texture view)
+    /// while the stage is borrowed mutably.
+    fn render_stage(
+        stage: &mut Stage,
+        queue: &wgpu::Queue,
+        clear: wgpu::Color,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
     ) -> Result<(), HostError> {
-        let stage = self
-            .stage
-            .as_ref()
-            .ok_or(HostError::Render(RenderErrorKind::NoModel))?;
-
-        // Pass 1: draw masks to mask render target
-        {
-            let mut mp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("mask"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: stage.mask.view(),
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            let _ = self.renderer.draw_masks_with_textures(
-                &mut mp,
-                &stage.meshes,
-                &stage.clipping,
+        stage
+            .model
+            .render(
+                queue,
+                encoder,
+                &stage.runtime,
                 &stage.textures,
-            );
-        }
+                &stage.fit_matrix,
+                target_view,
+                Some(clear),
+            )
+            .map_err(|e| HostError::Render(RenderErrorKind::Wgpu(format!("model render: {e}"))))
+    }
 
-        // Pass 2: draw model to target view
-        {
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("model"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(self.clear_color),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            let _ = self.renderer.draw_with_textures_clipping_and_transform(
-                &mut rp,
-                &stage.meshes,
-                &stage.textures,
-                &stage.clipping,
-                &stage.mask,
-                &stage.transform,
-            );
+    /// Keeps the model renderer's offscreen layers and pipelines sized for the
+    /// current target. Cheap when the size is unchanged.
+    fn sync_model_size(&mut self, width: u32, height: u32) {
+        let Some(stage) = self.stage.as_mut() else {
+            return;
+        };
+        if stage.model_size == (width, height) {
+            return;
         }
-
-        Ok(())
+        match stage.model.resize(&self.device, width, height) {
+            Ok(()) => {
+                stage.model_size = (width, height);
+                self.model_resize_warn_count = 0;
+            }
+            // Keep the old size so the next frame retries instead of drawing
+            // into targets the renderer was never resized for.
+            Err(e) => {
+                self.model_resize_warn_count += 1;
+                if self.model_resize_warn_count == 1
+                    || self.model_resize_warn_count.is_multiple_of(300)
+                {
+                    log::warn!(
+                        "[live2d] model renderer resize to {width}x{height} failed \
+                         ({} attempts so far): {e}",
+                        self.model_resize_warn_count
+                    );
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -626,6 +995,7 @@ impl Live2dRenderer {
             .offscreen_size
             .or_else(|| self.surface_config.as_ref().map(|c| (c.width, c.height)))
             .unwrap_or((512, 512));
+        self.sync_model_size(width, height);
 
         // (Re)create the shared D3D12 offscreen texture when its size
         // changes. `SharedOffscreenTexture::new` allocates a D3D12
@@ -659,7 +1029,12 @@ impl Live2dRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("render_to_texture"),
             });
-        self.render_passes(&mut encoder, view)?;
+        let clear = self.clear_color;
+        let stage = self
+            .stage
+            .as_mut()
+            .ok_or(HostError::Render(RenderErrorKind::NoModel))?;
+        Self::render_stage(stage, &self.queue, clear, &mut encoder, view)?;
         // Single GPU copy: private → shared. This is the only write to
         // the shared D3D12 resource, so ANGLE either sees the previous
         // complete frame or the new one — never a mask-only or
@@ -731,6 +1106,13 @@ impl Live2dRenderer {
         self.last_frame_time = Some(now);
 
         self.update_frame(dt)?;
+        if let Some((width, height)) = self
+            .surface_config
+            .as_ref()
+            .map(|config| (config.width, config.height))
+        {
+            self.sync_model_size(width, height);
+        }
 
         let view = out
             .texture
@@ -740,7 +1122,12 @@ impl Live2dRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("render_to_surface"),
             });
-        self.render_passes(&mut encoder, &view)?;
+        let clear = self.clear_color;
+        let stage = self
+            .stage
+            .as_mut()
+            .ok_or(HostError::Render(RenderErrorKind::NoModel))?;
+        Self::render_stage(stage, &self.queue, clear, &mut encoder, &view)?;
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(out);
 
@@ -865,9 +1252,188 @@ impl Live2dRenderer {
     }
 }
 
+/// Starts the model's idle motion when nothing else is playing.
+fn play_idle_motion(
+    animator: &mut ModelAnimator,
+    groups: &[MotionGroupCache],
+    idle_group_index: Option<usize>,
+) {
+    let Some(group) = idle_group_index.and_then(|index| groups.get(index)) else {
+        return;
+    };
+    let Some(motion) = group.motions.first() else {
+        return;
+    };
+    animator
+        .motions
+        .play(MotionPlayer::new(motion.clone()), MotionPriority::Idle);
+}
+
+/// Advances the motion cursor by one file and returns the group/file to play,
+/// wrapping to the next group from its first file.
+///
+/// Groups are never empty — the loaders drop empty ones — so the returned
+/// indexes always address a real motion.
+fn advance_motion_cursor(groups: &mut [MotionGroupCache], index: usize) -> (usize, usize) {
+    let group = &mut groups[index];
+    group.file_index += 1;
+    if group.file_index < group.motions.len() {
+        return (index, group.file_index);
+    }
+    group.file_index = 0;
+    let next = (index + 1) % groups.len();
+    // Start the new group at its first file. Its stored cursor is a leftover
+    // from an earlier visit; leaving it there made the next tap resume
+    // mid-group and skip files.
+    groups[next].file_index = 0;
+    (next, 0)
+}
+
+/// Appends imported groups to `target`, skipping invalid/duplicate names and
+/// groups whose files all fail to parse. Warnings are user-adjacent strings
+/// without full filesystem paths.
+fn append_imported_motion_groups(
+    target: &mut Vec<MotionGroupCache>,
+    imported: &[ImportedMotionGroup],
+    warnings: &mut Vec<String>,
+) {
+    let mut used_names: HashSet<String> = target.iter().map(|g| g.name.to_lowercase()).collect();
+
+    for group in imported {
+        let Some(name) = normalize_group_name(&group.name) else {
+            warnings.push(format!(
+                "ignored imported motion group with invalid name {:?}",
+                group.name
+            ));
+            continue;
+        };
+        let key = name.to_lowercase();
+        if used_names.contains(&key) {
+            warnings.push(format!(
+                "ignored imported motion group '{name}': name already exists"
+            ));
+            continue;
+        }
+        if group.files.is_empty() {
+            warnings.push(format!("ignored imported motion group '{name}': no files"));
+            continue;
+        }
+
+        let motions = load_group_motions(&group.files, warnings);
+        if motions.is_empty() {
+            continue;
+        }
+        used_names.insert(key);
+        target.push(MotionGroupCache {
+            name,
+            motions,
+            file_index: 0,
+            source: MotionGroupSource::Imported,
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn one_motion() -> mocari::json::Motion3 {
+        mocari::json::Motion3::from_json_str(
+            r#"{"Version":3,"Meta":{"Duration":1.0,"Fps":30,"Loop":true,"CurveCount":1,"TotalSegmentCount":1,"TotalPointCount":0,"UserDataCount":0,"TotalUserDataSize":0},"Curves":[{"Target":"Parameter","Id":"ParamAngleX","Segments":[0,0,0,1,1]}]}"#,
+        )
+        .expect("motion parses")
+    }
+
+    fn motion_group(name: &str, motions: usize) -> MotionGroupCache {
+        MotionGroupCache {
+            name: name.to_string(),
+            motions: (0..motions).map(|_| one_motion()).collect(),
+            file_index: 0,
+            source: MotionGroupSource::Model,
+        }
+    }
+
+    #[test]
+    fn idle_helper_starts_the_idle_motion_only_when_configured() {
+        let motion = one_motion();
+        let groups = vec![MotionGroupCache {
+            name: "idle".to_string(),
+            motions: vec![motion],
+            file_index: 0,
+            source: MotionGroupSource::Model,
+        }];
+
+        let mut animator = ModelAnimator::default();
+        play_idle_motion(&mut animator, &groups, Some(0));
+        assert!(!animator.motions.is_empty());
+
+        let mut unconfigured = ModelAnimator::default();
+        play_idle_motion(&mut unconfigured, &groups, None);
+        assert!(unconfigured.motions.is_empty());
+    }
+
+    /// Cycling past a group's last file must start the next group at its first
+    /// file, even when that group's stored cursor came from an earlier visit.
+    #[test]
+    fn a_group_wrap_starts_the_next_group_at_its_first_file() {
+        let mut groups = vec![motion_group("idle", 2), motion_group("wave", 3)];
+        groups[0].file_index = 1;
+        groups[1].file_index = 2; // leftover cursor from an earlier visit
+
+        assert_eq!(advance_motion_cursor(&mut groups, 0), (1, 0));
+        assert_eq!(
+            groups[1].file_index, 0,
+            "the wrapped-to group must start at its first file"
+        );
+        assert_eq!(advance_motion_cursor(&mut groups, 1), (1, 1));
+    }
+
+    #[test]
+    fn append_imported_groups_rejects_duplicates_and_keeps_valid_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "mocari_motion_import_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let motion_path = dir.join("wave.motion3.json");
+        std::fs::write(
+            &motion_path,
+            r#"{"Version":3,"Meta":{"Duration":1.0,"Fps":30,"Loop":true,"CurveCount":1,"TotalSegmentCount":1,"TotalPointCount":0,"UserDataCount":0,"TotalUserDataSize":0},"Curves":[{"Target":"Parameter","Id":"ParamAngleX","Segments":[0,0,0,1,1]}]}"#,
+        )
+        .unwrap();
+
+        let mut target = vec![MotionGroupCache {
+            name: "Idle".to_string(),
+            motions: Vec::new(),
+            file_index: 0,
+            source: MotionGroupSource::Model,
+        }];
+        let imported = vec![
+            ImportedMotionGroup {
+                name: "Idle".to_string(),
+                files: vec![motion_path.display().to_string()],
+            },
+            ImportedMotionGroup {
+                name: "Wave".to_string(),
+                files: vec![motion_path.display().to_string()],
+            },
+        ];
+        let mut warnings = Vec::new();
+        append_imported_motion_groups(&mut target, &imported, &mut warnings);
+
+        let names: Vec<_> = target.iter().map(|group| group.name.as_str()).collect();
+        assert_eq!(names, ["Idle", "Wave"]);
+        assert_eq!(target[1].source, MotionGroupSource::Imported);
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.contains("already exists")));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     /// The Windows offscreen path must report "no Stage loaded" as
     /// `NoModel`, not `SurfaceInvalid` — the frame loop maps `NoModel`
@@ -896,18 +1462,11 @@ mod tests {
     /// `fit_model_matrix` over the initial meshes at the new size —
     /// proving the clone-free path is equivalent to the old one.
     #[test]
-    #[ignore = "requires a GPU and L2D_TEST_MODEL"]
+    #[ignore = "requires a GPU and a licensed test model (test-models.json or L2D_TEST_MODEL)"]
     fn recompute_fit_matches_fit_model_matrix_on_rest_pose() {
         let mut renderer = pollster::block_on(Live2dRenderer::new_headless())
             .expect("this test needs a GPU adapter");
-        let model_path = std::env::var_os("L2D_TEST_MODEL")
-            .map(std::path::PathBuf::from)
-            .expect("set L2D_TEST_MODEL to a .model3.json");
-        assert!(
-            model_path.is_file(),
-            "L2D_TEST_MODEL does not exist: {}",
-            model_path.display()
-        );
+        let model_path = crate::test_support::test_model_path();
         renderer.load_model(&model_path).expect("load_model");
 
         let initial_meshes = renderer

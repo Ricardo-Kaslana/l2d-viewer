@@ -11,6 +11,9 @@ pub struct Motion3 {
     version: u32,
     meta: MotionMeta,
     curves: Vec<MotionCurve>,
+    fade_in_time: f32,
+    fade_out_time: f32,
+    events: Vec<MotionUserData>,
 }
 
 impl Motion3 {
@@ -29,16 +32,33 @@ impl Motion3 {
         }
 
         let are_beziers_restricted = raw.meta.are_beziers_restricted;
+        if !raw.meta.duration.is_finite() || raw.meta.duration < 0.0 || !raw.meta.fps.is_finite() {
+            return Err(invalid_segments("motion duration and FPS must be valid"));
+        }
+        let mut events = raw.user_data;
+        if events.iter().any(|event| {
+            !event.time.is_finite() || event.time < 0.0 || event.time > raw.meta.duration
+        }) {
+            return Err(invalid_segments(
+                "motion event time is outside its duration",
+            ));
+        }
+        events.sort_by(|a, b| a.time.total_cmp(&b.time));
         let curves = raw
             .curves
             .into_iter()
             .map(|curve| MotionCurve::from_raw(curve, are_beziers_restricted))
             .collect::<Result<Vec<_>>>()?;
+        let fade_in_time = resolved_motion_fade_time(raw.meta.fade_in_time, raw.fade_in_time);
+        let fade_out_time = resolved_motion_fade_time(raw.meta.fade_out_time, raw.fade_out_time);
 
         Ok(Self {
             version: raw.version,
             meta: raw.meta,
             curves,
+            fade_in_time,
+            fade_out_time,
+            events,
         })
     }
 
@@ -55,6 +75,35 @@ impl Motion3 {
     /// Returns all animation curves in this motion.
     pub fn curves(&self) -> &[MotionCurve] {
         &self.curves
+    }
+
+    pub fn fade_in_time(&self) -> f32 {
+        self.fade_in_time
+    }
+
+    pub fn fade_out_time(&self) -> f32 {
+        self.fade_out_time
+    }
+
+    pub fn events(&self) -> &[MotionUserData] {
+        &self.events
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MotionUserData {
+    #[serde(rename = "Time")]
+    time: f32,
+    #[serde(rename = "Value")]
+    value: String,
+}
+
+impl MotionUserData {
+    pub fn time(&self) -> f32 {
+        self.time
+    }
+    pub fn value(&self) -> &str {
+        &self.value
     }
 }
 
@@ -79,6 +128,12 @@ pub struct MotionMeta {
     user_data_count: u32,
     #[serde(rename = "TotalUserDataSize", default)]
     total_user_data_size: u32,
+    /// Fade-in time in seconds, as `motion3.json` v3 declares it.
+    #[serde(rename = "FadeInTime", default)]
+    fade_in_time: Option<f32>,
+    /// Fade-out time in seconds, as `motion3.json` v3 declares it.
+    #[serde(rename = "FadeOutTime", default)]
+    fade_out_time: Option<f32>,
 }
 
 impl MotionMeta {
@@ -125,6 +180,19 @@ impl MotionMeta {
     /// Returns the total user-data byte size reported by the file metadata.
     pub fn total_user_data_size(&self) -> u32 {
         self.total_user_data_size
+    }
+
+    /// Returns the fade-in time the file declares, if any.
+    ///
+    /// `motion3.json` v3 keeps these next to `Duration` and `Loop`; a motion
+    /// that declares none plays with [`Motion3::fade_in_time`]'s fallback.
+    pub fn fade_in_time(&self) -> Option<f32> {
+        self.fade_in_time
+    }
+
+    /// Returns the fade-out time the file declares, if any.
+    pub fn fade_out_time(&self) -> Option<f32> {
+        self.fade_out_time
     }
 }
 
@@ -177,10 +245,11 @@ impl MotionCurve {
             return Some(self.first_point.value);
         }
 
-        for segment in &self.segments {
-            if time < segment.end().time {
-                return segment.sample(time, self.are_beziers_restricted);
-            }
+        let index = self
+            .segments
+            .partition_point(|segment| segment.end().time <= time);
+        if let Some(segment) = self.segments.get(index) {
+            return segment.sample(time, self.are_beziers_restricted);
         }
 
         self.segments
@@ -193,6 +262,15 @@ impl MotionCurve {
 impl MotionCurve {
     fn from_raw(raw: RawMotionCurve, are_beziers_restricted: bool) -> Result<Self> {
         let (first_point, segments) = parse_segments(&raw.segments)?;
+        let mut previous_time = first_point.time;
+        for segment in &segments {
+            if segment.end().time < previous_time {
+                return Err(invalid_segments(
+                    "motion segment times must be nondecreasing",
+                ));
+            }
+            previous_time = segment.end().time;
+        }
 
         Ok(Self {
             target: raw.target,
@@ -217,6 +295,20 @@ pub fn easing_sine(value: f32) -> f32 {
     }
 
     0.5 - 0.5 * (value * std::f32::consts::PI).cos()
+}
+
+/// Resolves the fade time a motion declares for one direction.
+///
+/// `motion3.json` v3 declares `Meta.FadeInTime` and `Meta.FadeOutTime`;
+/// older files wrote the same fields at the top level. Reading only the top
+/// level skipped every v3 file, so each motion fell back to the one-second
+/// default and played with a fade the artist never authored — most files
+/// declare `0.0`, an instant cut. Invalid values are ignored, and a file that
+/// declares neither keeps the historical Mocari default.
+fn resolved_motion_fade_time(meta: Option<f32>, top_level: Option<f32>) -> f32 {
+    meta.or(top_level)
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .unwrap_or(1.0)
 }
 
 /// Calculates a motion-level fade-in weight.
@@ -374,6 +466,12 @@ struct RawMotion3 {
     meta: MotionMeta,
     #[serde(rename = "Curves", default)]
     curves: Vec<RawMotionCurve>,
+    #[serde(rename = "FadeInTime", default)]
+    fade_in_time: Option<f32>,
+    #[serde(rename = "FadeOutTime", default)]
+    fade_out_time: Option<f32>,
+    #[serde(rename = "UserData", default)]
+    user_data: Vec<MotionUserData>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -391,6 +489,9 @@ struct RawMotionCurve {
 }
 
 fn parse_segments(values: &[f32]) -> Result<(MotionPoint, Vec<MotionSegment>)> {
+    if values.iter().any(|value| !value.is_finite()) {
+        return Err(invalid_segments("motion points must be finite"));
+    }
     if values.len() < 2 {
         return Err(invalid_segments(
             "segments must start with a time/value point",

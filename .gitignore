@@ -27,6 +27,9 @@
 .fleet
 .DS_Store
 
+# Local CodeGraph index; the database and sockets are machine-specific.
+.codegraph/
+
 # Local-only test assets for the vendored mocari (licensed sample models)
 /third_party/mocari/assets/
 
@@ -43,3 +46,9 @@ docs/BUILD_THIS_MACHINE.md
 # Python caches
 **/__pycache__/
 **/*.pyc
+
+# Local config is machine-specific; test-models.example.json documents the shape.
+**/test-models.json
+
+# Local security scan artifacts.
+/.security/

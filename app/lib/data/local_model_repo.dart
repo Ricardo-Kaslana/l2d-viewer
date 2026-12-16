@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:path_provider/path_provider.dart';
+
 import '../models/manifest.dart';
+import '../util/app_paths.dart';
 import '../util/log.dart';
 import 'remote_package_repo.dart' show installMetaSchema;
 
@@ -74,7 +75,7 @@ String _dedupKey(String path) {
 
 class LocalModelRepo {
   /// Path of the managed models directory
-  /// (`.../live2d-viewer/models`). Models installed by the remote
+  /// (`<app-data>/models`). Models installed by the remote
   /// download flow live in direct subdirectories of this path.
   Future<String> managedRootPath() async => (await _rootDir()).path;
 
@@ -123,7 +124,7 @@ class LocalModelRepo {
 
   /// List all installed model directories.
   ///
-  /// Scans the default app-support directory (`.../live2d-viewer/models/`)
+  /// Scans the default app data directory (`<app-data>/models/`)
   /// and any [customPaths] the user has configured. Each custom path may
   /// be:
   ///   * A `.model3.json` file path — its parent directory is added, or
@@ -326,12 +327,7 @@ class LocalModelRepo {
     );
   }
 
-  Future<Directory> _rootDir() async {
-    final base = await getApplicationSupportDirectory();
-    final d = Directory('${base.path}/live2d-viewer/models');
-    if (!await d.exists()) await d.create(recursive: true);
-    return d;
-  }
+  Future<Directory> _rootDir() async => appDataDirectory('models');
 }
 
 /// Parsed contents of a model's `.l2dv-install.json` sidecar

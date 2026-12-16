@@ -14,7 +14,7 @@ impl KeyformAxisInterval {
     }
 }
 
-#[derive(Debug, Copy, Clone, Default, PartialEq)]
+#[derive(Debug, Copy, Clone, PartialEq)]
 pub struct KeyformAxis {
     left_index: usize,
     t: f32,
@@ -81,20 +81,67 @@ pub fn compute_keyform_axis_interval(keys: &[f32], value: f32) -> Option<Keyform
     })
 }
 
+/// Returns `false` when `value` leaves the key range plus the tolerance, which
+/// makes the bound element inactive.
+///
+/// The reference runtime derives the tolerance from the MOC3 parameter
+/// metadata (`10^-decimal_places`, `src/model.c:695`); callers pass it in.
+/// The boundary asymmetry is deliberate and validated against a reference
+/// viewer: a multi-key band uses a strict lower bound and an inclusive upper
+/// bound, while a single-key band excludes both endpoints. See
+/// `docs/postmortem/2026-07-30-multi-variant-parts-visible.md`; do not
+/// "symmetrize" these comparisons.
+pub(crate) fn keyform_axis_in_range(keys: &[f32], value: f32, tolerance: f32) -> bool {
+    let (Some(&first), Some(&last)) = (keys.first(), keys.last()) else {
+        return true;
+    };
+    !(value < first - tolerance
+        || (keys.len() == 1 && value == first - tolerance)
+        || value >= last + tolerance)
+}
+
+pub(crate) fn compute_active_keyform_axis_interval(
+    keys: &[f32],
+    value: f32,
+    tolerance: f32,
+) -> Option<KeyformAxisInterval> {
+    const MIN_KEY_SPACING: f32 = 0.0015;
+
+    let first = *keys.first()?;
+    if !keyform_axis_in_range(keys, value, tolerance) {
+        return None;
+    }
+    if value < first + tolerance {
+        return Some(KeyformAxisInterval {
+            left_index: 0,
+            t: 0.0,
+        });
+    }
+    for (index, pair) in keys.windows(2).enumerate() {
+        let [left, right] = [pair[0], pair[1]];
+        if value < right + tolerance {
+            return Some(
+                if value > right - tolerance || right - left < MIN_KEY_SPACING {
+                    KeyformAxisInterval {
+                        left_index: index + 1,
+                        t: 0.0,
+                    }
+                } else {
+                    KeyformAxisInterval {
+                        left_index: index,
+                        t: (value - left) / (right - left),
+                    }
+                },
+            );
+        }
+    }
+    None
+}
+
 pub fn expand_keyform_runtime_slots(axes: &[KeyformAxis]) -> Vec<KeyformRuntimeSlot> {
     let active_count = axes.iter().filter(|axis| axis.t != 0.0).count();
     let slot_count = 1usize << active_count;
     let mut slots = Vec::with_capacity(slot_count);
-    for_each_keyform_runtime_slot(axes, |slot| slots.push(slot));
-    slots
-}
-
-/// Visitor form of [`expand_keyform_runtime_slots`]: yields each slot to
-/// `f` without allocating, for per-frame hot paths. The number of slots is
-/// `1 << active_axis_count` where an axis is active when its `t != 0`.
-pub fn for_each_keyform_runtime_slot(axes: &[KeyformAxis], mut f: impl FnMut(KeyformRuntimeSlot)) {
-    let active_count = axes.iter().filter(|axis| axis.t != 0.0).count();
-    let slot_count = 1usize << active_count;
 
     for mask in 0..slot_count {
         let mut flat_index = 0usize;
@@ -119,6 +166,8 @@ pub fn for_each_keyform_runtime_slot(axes: &[KeyformAxis], mut f: impl FnMut(Key
             }
         }
 
-        f(KeyformRuntimeSlot { flat_index, weight });
+        slots.push(KeyformRuntimeSlot { flat_index, weight });
     }
+
+    slots
 }

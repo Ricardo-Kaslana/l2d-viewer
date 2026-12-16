@@ -1,6 +1,10 @@
 #include "flutter_window.h"
 
+#include <chrono>
+#include <cstdio>
+#include <dwmapi.h>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include <flutter/encodable_value.h>
@@ -11,6 +15,27 @@
 #include "../texture_handler.h"
 
 namespace {
+
+// How long the raster thread may go without sampling the registered external
+// texture while Dart keeps marking frames before the runner treats the EGL
+// context as permanently lost. A healthy raster thread samples the texture on
+// every marked frame, so this only trips after a GPU driver reset.
+constexpr auto kRasterStallThreshold = std::chrono::seconds(10);
+
+// A watchdog restart passes `--gpu-context-lost-restart`. If the fresh
+// process loses its context again within this window, the GPU is still in a
+// bad state; prompt instead of spawning another window (restart-loop guard).
+constexpr auto kGpuRestartLoopWindow = std::chrono::minutes(3);
+
+// Internal window message posted from MaybeRecoverFromLostContext() so the
+// restart happens outside Flutter's method-channel callback.
+constexpr UINT kGpuContextLostMessage = WM_APP + 0x4C32;
+
+// Method-channel sentinel for `register`: the NT handle was superseded and
+// closed by the Rust frame loop before the platform thread could duplicate
+// it. This is expected during a rapid resize; Dart retries on the next
+// Updated event (which carries a newer handle) without surfacing an error.
+constexpr int64_t kStaleTextureHandleId = -2;
 
 // The StandardMethodCodec encodes Dart `int` as either Int32 (when the
 // value fits in `int32_t`) or Int64 otherwise. NT handles from
@@ -65,6 +90,23 @@ bool FlutterWindow::OnCreate() {
     texture_handler_.reset();
   }
 
+  {
+    const std::wstring command_line = ::GetCommandLineW();
+    launched_after_gpu_loss_ =
+        command_line.find(L"--gpu-context-lost-restart") !=
+        std::wstring::npos;
+
+    wchar_t value[2] = {};
+    raster_watchdog_debug_ =
+        ::GetEnvironmentVariableW(
+            L"L2D_GPU_WATCHDOG_DEBUG", value,
+            static_cast<DWORD>(ARRAYSIZE(value))) > 0;
+    fake_raster_stall_ =
+        ::GetEnvironmentVariableW(
+            L"L2D_FAKE_RASTER_STALL", value,
+            static_cast<DWORD>(ARRAYSIZE(value))) > 0;
+  }
+
   flutter::BinaryMessenger* messenger =
       flutter_controller_->engine()->messenger();
   // The TextureRegistrar lives on the PluginRegistrar. We obtain the
@@ -112,7 +154,24 @@ bool FlutterWindow::OnCreate() {
           // OpenSharedHandle.
           (void)width;
           (void)height;
-          if (!texture_handler_->OpenSharedHandle(handle)) {
+          const TextureHandler::OpenSharedHandleResult open_result =
+              texture_handler_->OpenSharedHandle(handle);
+          if (open_result ==
+              TextureHandler::OpenSharedHandleResult::kStaleHandle) {
+            // The handle died before it reached us (a resize reallocated the
+            // texture). There is no registered texture to fall back to, so
+            // ask Dart to retry with the next Updated event instead of
+            // tearing down the renderer with a fatal error.
+            std::fprintf(stderr,
+                         "[live2d/texture] register: handle 0x%llx was "
+                         "already closed by the producer; retrying on the "
+                         "next frame\n",
+                         static_cast<unsigned long long>(handle));
+            result->Success(
+                flutter::EncodableValue(kStaleTextureHandleId));
+            return;
+          }
+          if (open_result != TextureHandler::OpenSharedHandleResult::kOk) {
             result->Success(flutter::EncodableValue(static_cast<int64_t>(-1)));
             return;
           }
@@ -142,7 +201,25 @@ bool FlutterWindow::OnCreate() {
             return;
           }
           const auto handle = static_cast<uint64_t>(ReadInt64Arg(n_it->second));
-          if (!texture_handler_->OpenSharedHandle(handle)) {
+          const TextureHandler::OpenSharedHandleResult open_result =
+              texture_handler_->OpenSharedHandle(handle);
+          if (open_result ==
+              TextureHandler::OpenSharedHandleResult::kStaleHandle) {
+            // A rapid resize reallocated the texture and closed this NT
+            // handle before the update landed. Keep the currently registered
+            // texture and report its id: the raster thread can still sample
+            // it, and the next Updated event (which already carries the
+            // newest handle) will swap it in place.
+            const int64_t id = texture_handler_->GetTextureId();
+            std::fprintf(stderr,
+                         "[live2d/texture] update: handle 0x%llx was already "
+                         "closed by the producer; keeping texture id %lld\n",
+                         static_cast<unsigned long long>(handle),
+                         static_cast<long long>(id));
+            result->Success(flutter::EncodableValue(id));
+            return;
+          }
+          if (open_result != TextureHandler::OpenSharedHandleResult::kOk) {
             result->Success(flutter::EncodableValue(static_cast<int64_t>(-1)));
             return;
           }
@@ -156,6 +233,7 @@ bool FlutterWindow::OnCreate() {
           // MarkTextureFrameAvailable takes the ID we returned from
           // `register`; we just need to propagate the ping.
           if (texture_handler_->MarkFrameAvailable(registrar)) {
+            MaybeRecoverFromLostContext();
             result->Success(flutter::EncodableValue());
           } else {
             result->Error("mark_frame_available_failed",
@@ -260,11 +338,206 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     }
   }
 
+  if (message == kGpuContextLostMessage) {
+    HandleGpuContextLost();
+    return 0;
+  }
+
   switch (message) {
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
+    case WM_SIZE:
+      // Restoring from minimize makes the raster thread start sampling
+      // again; give it a fresh stall window instead of counting the
+      // minimized gap as a dead context.
+      if (wparam == SIZE_RESTORED && texture_handler_) {
+        texture_handler_->ResetRasterWatchdog();
+      }
+      break;
+    case WM_POWERBROADCAST:
+      // Modern Standby pauses both threads; wall time keeps moving. Without
+      // this reset the first mark after resume would look like a ten-second
+      // raster stall.
+      if ((wparam == PBT_APMRESUMEAUTOMATIC ||
+           wparam == PBT_APMRESUMESUSPEND) &&
+          texture_handler_) {
+        texture_handler_->ResetRasterWatchdog();
+      }
+      break;
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+}
+
+void FlutterWindow::MaybeRecoverFromLostContext() {
+  if (!texture_handler_ || gpu_recovery_pending_) {
+    return;
+  }
+
+  const auto now = std::chrono::steady_clock::now();
+  // A gap between marks means the process was paused (sleep, debugger,
+  // modern standby). Do not count that gap as a dead raster thread.
+  if (last_mark_time_ != std::chrono::steady_clock::time_point{} &&
+      now - last_mark_time_ > std::chrono::seconds(2)) {
+    texture_handler_->ResetRasterWatchdog();
+  }
+  last_mark_time_ = now;
+
+  // Throttle the Win32/DWM visibility queries; marks arrive at up to 120 Hz.
+  if (now - last_watchdog_check_time_ < std::chrono::seconds(1)) {
+    return;
+  }
+  last_watchdog_check_time_ = now;
+
+  HWND hwnd = GetHandle();
+  DWORD cloaked = 0;
+  const bool is_cloaked =
+      SUCCEEDED(::DwmGetWindowAttribute(
+          hwnd, DWMWA_CLOAKED, &cloaked,
+          static_cast<DWORD>(sizeof(cloaked)))) &&
+      cloaked != 0;
+  const bool available =
+      ::IsWindowVisible(hwnd) && !::IsIconic(hwnd) && !is_cloaked;
+  if (!available) {
+    SuspendRasterWatchdog();
+    return;
+  }
+  if (raster_watchdog_suspended_) {
+    // The window just became available again: start a fresh stall window.
+    raster_watchdog_suspended_ = false;
+    texture_handler_->ResetRasterWatchdog();
+  }
+
+  if (raster_watchdog_debug_ &&
+      now - last_watchdog_log_time_ >= std::chrono::seconds(1)) {
+    last_watchdog_log_time_ = now;
+    const double sample_age =
+        texture_handler_->SecondsSinceLastRasterSample();
+    if (sample_age < 0.0) {
+      std::fprintf(stderr,
+                   "[live2d/gpu] watchdog: raster thread has not sampled "
+                   "the texture yet\n");
+    } else {
+      std::fprintf(stderr,
+                   "[live2d/gpu] watchdog: last raster sample %.2fs ago\n",
+                   sample_age);
+    }
+  }
+
+  bool stalled = texture_handler_->RasterStalledFor(kRasterStallThreshold);
+  if (fake_raster_stall_ &&
+      texture_handler_->RasterWatchdogArmedFor(kRasterStallThreshold)) {
+    stalled = true;
+  }
+  if (!stalled) {
+    return;
+  }
+
+  gpu_recovery_pending_ = true;
+  std::fprintf(
+      stderr,
+      "[live2d/gpu] raster thread has not sampled the shared texture for "
+      "%.0f+s while frames are still being marked; treating the EGL context "
+      "as permanently lost (GPU TDR/driver reset)\n",
+      std::chrono::duration<double>(kRasterStallThreshold).count());
+  std::fflush(stderr);
+  // Do not restart inside the method-channel callback: post a message and
+  // let the platform message loop handle it.
+  ::PostMessageW(hwnd, kGpuContextLostMessage, 0, 0);
+}
+
+void FlutterWindow::SuspendRasterWatchdog() {
+  if (raster_watchdog_suspended_) {
+    return;
+  }
+  raster_watchdog_suspended_ = true;
+  if (texture_handler_) {
+    texture_handler_->ResetRasterWatchdog();
+  }
+}
+
+void FlutterWindow::HandleGpuContextLost() {
+  const auto now = std::chrono::steady_clock::now();
+  const bool restarted_recently =
+      launched_after_gpu_loss_ &&
+      now - process_start_time_ < kGpuRestartLoopWindow;
+  if (restarted_recently) {
+    std::fprintf(stderr,
+                 "[live2d/gpu] EGL context lost again shortly after a "
+                 "watchdog restart; asking the user to restart manually\n");
+    std::fflush(stderr);
+    ::MessageBoxW(
+        GetHandle(),
+        L"The graphics driver reset the GPU and Flutter's rendering context "
+        L"was lost again right after a restart. This window can no longer "
+        L"render.\n\nThe app will close. Restart it manually; if this keeps "
+        L"happening, update or reinstall the graphics driver.",
+        L"Live2D Viewer - GPU reset", MB_OK | MB_ICONERROR | MB_SETFOREGROUND |
+                                           MB_TOPMOST);
+    // The Flutter engine cannot recover from EGL context loss in this
+    // version; a frozen window is worse than a closed one.
+    std::fflush(stderr);
+    ::ExitProcess(1);
+  }
+  RestartApplication();
+}
+
+void FlutterWindow::RestartApplication() {
+  wchar_t exe_path[MAX_PATH] = {};
+  const DWORD path_len = ::GetModuleFileNameW(
+      nullptr, exe_path, static_cast<DWORD>(ARRAYSIZE(exe_path)));
+  if (path_len == 0 ||
+      path_len >= static_cast<DWORD>(ARRAYSIZE(exe_path))) {
+    std::fprintf(stderr,
+                 "[live2d/gpu] watchdog restart failed: "
+                 "GetModuleFileNameW error=%lu\n",
+                 ::GetLastError());
+    std::fflush(stderr);
+    ::ExitProcess(1);
+  }
+
+  std::wstring command_line = ::GetCommandLineW();
+  if (command_line.find(L"--gpu-context-lost-restart") ==
+      std::wstring::npos) {
+    command_line += L" --gpu-context-lost-restart";
+  }
+  // The fake-stall hook exists only to test the restart path; never carry
+  // it into the new process.
+  ::SetEnvironmentVariableW(L"L2D_FAKE_RASTER_STALL", nullptr);
+
+  // Run the new instance from the bundle directory so the relative `data`
+  // asset path resolves exactly like the current process, regardless of the
+  // directory this instance happened to inherit.
+  std::wstring working_dir = exe_path;
+  const size_t last_separator = working_dir.find_last_of(L"\\/");
+  if (last_separator != std::wstring::npos) {
+    working_dir.resize(last_separator);
+  }
+
+  STARTUPINFOW startup_info{};
+  startup_info.cb = sizeof(startup_info);
+  PROCESS_INFORMATION process_info{};
+  const BOOL created = ::CreateProcessW(
+      exe_path, command_line.data(), nullptr, nullptr, FALSE, 0, nullptr,
+      working_dir.empty() ? nullptr : working_dir.c_str(), &startup_info,
+      &process_info);
+  if (created) {
+    ::CloseHandle(process_info.hThread);
+    ::CloseHandle(process_info.hProcess);
+    std::fprintf(stderr,
+                 "[live2d/gpu] watchdog restarted the app (pid %lu); "
+                 "exiting the frozen instance\n",
+                 static_cast<unsigned long>(process_info.dwProcessId));
+  } else {
+    std::fprintf(stderr,
+                 "[live2d/gpu] watchdog restart failed: CreateProcessW "
+                 "error=%lu\n",
+                 ::GetLastError());
+  }
+  std::fflush(stderr);
+  // The engine's ANGLE teardown is not reliable after context loss and its
+  // raster thread is failing every frame; skip Flutter/ANGLE destruction and
+  // exit the broken process directly so the fresh instance can own the GPU.
+  ::ExitProcess(created ? 0 : 1);
 }

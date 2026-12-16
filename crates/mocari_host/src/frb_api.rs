@@ -8,9 +8,19 @@ use crate::error::{HostError, RenderErrorKind};
 use crate::frb_generated::StreamSink;
 #[cfg(target_os = "android")]
 use crate::render::device::RenderContext;
+use crate::render::expression_import::{
+    inspect_expression3 as inspect_expression3_bytes, ExpressionFileInfo, ImportedExpression,
+};
 use crate::render::frame_driver::{FrameDriver, FrameEvent};
 use crate::render::gesture::GestureSlot;
-use crate::render::renderer::{Live2dRenderer, ModelInfo};
+use crate::render::look_at::LookAtSlot;
+use crate::render::motion_import::{
+    inspect_motion3 as inspect_motion3_bytes, ImportedMotionGroup, MotionFileInfo,
+};
+use crate::render::parameters::ParameterSnapshot;
+use crate::render::renderer::{
+    ExpressionSnapshot, Live2dRenderer, ModelInfo, MotionGroupsSnapshot,
+};
 use crate::render::texture_export::SharedTextureHandle;
 
 /// Convert an FPS cap into the frame-loop's per-frame interval in
@@ -26,6 +36,20 @@ fn fps_to_frame_micros(fps: u32) -> u32 {
     }
 }
 
+/// Parse a Cubism `motion3.json` payload without modifying the motion library.
+/// Used by the import dialog to show duration/loop/curve metadata and reject
+/// invalid files before anything is written to disk.
+pub fn inspect_motion3(data: Vec<u8>) -> Result<MotionFileInfo, String> {
+    inspect_motion3_bytes(&data)
+}
+
+/// Parse a Cubism `exp3.json` payload without modifying the expression library.
+/// Used by the import dialog to show parameter/fade metadata and reject invalid
+/// files before anything is written to disk.
+pub fn inspect_expression3(data: Vec<u8>) -> Result<ExpressionFileInfo, String> {
+    inspect_expression3_bytes(&data)
+}
+
 /// Thread-safe handle to a [`Live2dRenderer`] intended for the Flutter-Rust
 /// bridge control surface.
 ///
@@ -39,6 +63,10 @@ pub struct RendererHandle {
     /// `render_to_texture` mutex hold. The render loop reads from this
     /// slot briefly inside `update_composite_transform`.
     gesture: Arc<Mutex<GestureSlot>>,
+    /// Shared look-at target — the same `Arc<Mutex<LookAtSlot>>` stored on the
+    /// renderer. Pointer moves arrive at the hover rate, so they lock only
+    /// this slot; the frame loop copies the target out once per frame.
+    look_at: Arc<Mutex<LookAtSlot>>,
     /// Stop flag shared with the `start_frame_loop` worker thread.
     /// Cleared by `start_frame_loop`, set by `stop_frame_loop`.
     frame_loop_stop: Arc<AtomicBool>,
@@ -60,9 +88,11 @@ impl RendererHandle {
         // Clone the gesture Arc before moving the renderer into its own
         // Arc<Mutex<_>>. Both then point at the same GestureSlot.
         let gesture = renderer.gesture.clone();
+        let look_at = renderer.look_at.clone();
         Self {
             renderer: Arc::new(Mutex::new(renderer)),
             gesture,
+            look_at,
             frame_loop_stop: Arc::new(AtomicBool::new(false)),
             frame_loop_thread: Mutex::new(None),
             target_frame_micros: Arc::new(AtomicU32::new(16_666)),
@@ -90,20 +120,34 @@ impl RendererHandle {
     /// `Instance of 'HostErrorImpl'` with no message. Load failures are
     /// user-facing (error banner in the Viewer), so the display string
     /// must survive the bridge.
-    pub fn load_model(&self, path: String) -> Result<ModelInfo, String> {
-        log::info!("[live2d] load_model called with path: {path}");
+    pub fn load_model(
+        &self,
+        path: String,
+        imported_motions: Vec<ImportedMotionGroup>,
+        imported_expressions: Vec<ImportedExpression>,
+    ) -> Result<ModelInfo, String> {
+        log::info!(
+            "[live2d] load_model called with path: {path} ({} imported groups, {} imported expressions)",
+            imported_motions.len(),
+            imported_expressions.len()
+        );
         let mut renderer = self.renderer.lock().unwrap_or_else(|e| {
             log::error!("[live2d] load_model: recovering from poisoned mutex");
             e.into_inner()
         });
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            renderer.load_model(Path::new(&path))
+            renderer.load_model_with_imports(
+                Path::new(&path),
+                &imported_motions,
+                &imported_expressions,
+            )
         }));
         match result {
             Ok(Ok(info)) => {
                 log::info!(
-                    "[live2d] load_model succeeded: {} motion groups",
-                    info.motion_groups.len()
+                    "[live2d] load_model succeeded: {} motion groups, {} expressions",
+                    info.motion_groups.len(),
+                    info.expressions.len()
                 );
                 Ok(info)
             }
@@ -154,6 +198,115 @@ impl RendererHandle {
             .as_ref()
             .ok_or(HostError::Render(RenderErrorKind::SurfaceInvalid))?;
         Ok(offscreen.texture_export_handle())
+    }
+
+    /// Aim the model's gaze at a pointer position inside a `surface_w` x
+    /// `surface_h` region.
+    ///
+    /// The widget supplies widget-local coordinates; only their ratio to the
+    /// surface size matters, so logical and physical pixels are equivalent as
+    /// long as one caller uses one space consistently. The position is
+    /// normalized to Mocari's `[-1, 1]` look-at space (centre origin, positive
+    /// Y up) and clamped, so a drag that leaves the widget pins the gaze at
+    /// the limit.
+    ///
+    /// Locks only the look-at slot, never the renderer mutex, so hover-rate
+    /// calls cannot queue behind a render frame. A zero-sized surface is
+    /// ignored (nothing to normalize against) and keeps the previous target.
+    pub fn set_look_at(
+        &self,
+        x: f32,
+        y: f32,
+        surface_w: u32,
+        surface_h: u32,
+    ) -> Result<(), HostError> {
+        let mut slot = self.look_at.lock().unwrap_or_else(|e| {
+            log::warn!("[live2d] set_look_at: recovering from poisoned mutex");
+            e.into_inner()
+        });
+        slot.set_pointer(x, y, surface_w, surface_h);
+        Ok(())
+    }
+
+    /// Return the gaze to the surface centre. Used when the pointer leaves the
+    /// render surface, where there is no position to normalize.
+    pub fn clear_look_at(&self) -> Result<(), HostError> {
+        self.look_at
+            .lock()
+            .unwrap_or_else(|e| {
+                log::warn!("[live2d] clear_look_at: recovering from poisoned mutex");
+                e.into_inner()
+            })
+            .reset();
+        Ok(())
+    }
+
+    /// Snapshot of the loaded model's parameters for the Viewer's parameter
+    /// panel: native ranges, defaults, the value evaluated on the last frame,
+    /// any pending manual override, and the effective repeat flag.
+    ///
+    /// Empty when no model is loaded.
+    pub fn get_parameters(&self) -> Result<Vec<ParameterSnapshot>, HostError> {
+        let renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(renderer.parameters())
+    }
+
+    /// Pin a parameter to a normalized `0.0..=1.0` slider position.
+    ///
+    /// Mocari maps the position onto the model's declared range, so the panel
+    /// never needs to know whether a parameter is measured in degrees or unit
+    /// offsets. The pin survives the animator's per-frame reset to model
+    /// defaults (overrides are re-applied after the controllers and before
+    /// physics) until `clear_parameter_override`. A no-op when no model is
+    /// loaded or the index/position is invalid.
+    pub fn set_parameter_override(&self, index: u32, normalized: f32) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        if !renderer.set_parameter_override(index, normalized) {
+            log::debug!("[live2d] set_parameter_override: index {index} -> {normalized} rejected");
+        }
+        Ok(())
+    }
+
+    /// Release one parameter's pin; the next frame evaluates it normally.
+    pub fn clear_parameter_override(&self, index: u32) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        renderer.clear_parameter_override(index);
+        Ok(())
+    }
+
+    /// Release every parameter pin (the panel's "reset all").
+    pub fn clear_parameter_overrides(&self) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        renderer.clear_parameter_overrides();
+        Ok(())
+    }
+
+    /// Override one parameter's repeat flag: `Some(true)` wraps out-of-range
+    /// values around its range, `Some(false)` clamps them, and `None` restores
+    /// the flag the model authored.
+    pub fn set_parameter_repeat(&self, index: u32, repeat: Option<bool>) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        if !renderer.set_parameter_repeat(index, repeat) {
+            log::debug!("[live2d] set_parameter_repeat: index {index} rejected");
+        }
+        Ok(())
+    }
+
+    /// Override the repeat flag for every parameter, or restore the model's
+    /// authored flags with `None`.
+    pub fn set_model_repeat_override(&self, repeat: Option<bool>) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        renderer.set_model_repeat_override(repeat);
+        Ok(())
+    }
+
+    /// Release every manual parameter setting: pins, per-parameter repeat
+    /// overrides, and the model-wide repeat override (the panel's "reset
+    /// all").
+    pub fn clear_parameter_settings(&self) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        renderer.clear_parameter_settings();
+        Ok(())
     }
 
     pub fn tap(&self) -> Result<(), HostError> {
@@ -231,9 +384,55 @@ impl RendererHandle {
         Ok(renderer.get_motion_groups())
     }
 
+    /// Replace only the imported motion groups on the current model. This is
+    /// the hot path after import/rename/delete: no GPU resources are rebuilt.
+    pub fn replace_imported_motions(
+        &self,
+        imported_motions: Vec<ImportedMotionGroup>,
+    ) -> Result<MotionGroupsSnapshot, String> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        if renderer.stage.is_none() {
+            return Err("no model loaded".to_string());
+        }
+        Ok(renderer.replace_imported_motions(&imported_motions))
+    }
+
+    /// Replace only the imported expressions on the current model. This is
+    /// the hot path after import/rename/delete: no GPU resources are rebuilt.
+    /// Native expressions declared by `model3.json` are never touched.
+    pub fn replace_imported_expressions(
+        &self,
+        imported_expressions: Vec<ImportedExpression>,
+    ) -> Result<ExpressionSnapshot, String> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        if renderer.stage.is_none() {
+            return Err("no model loaded".to_string());
+        }
+        Ok(renderer.replace_imported_expressions(&imported_expressions))
+    }
+
     pub fn trigger_motion(&self, group: String) -> Result<(), HostError> {
         let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
         renderer.trigger_motion(&group);
+        Ok(())
+    }
+
+    /// Start a named expression declared by the loaded model's `model3.json`.
+    ///
+    /// Unknown names are ignored, so a stale selection cannot fail the call.
+    /// The expression stays applied until another one starts or
+    /// [`Self::clear_expressions`] fades it out; it is re-evaluated on top of
+    /// the current motion pose every frame.
+    pub fn play_expression(&self, name: String) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        renderer.play_expression(&name);
+        Ok(())
+    }
+
+    /// Fade out every active expression, returning the model to its motion pose.
+    pub fn clear_expressions(&self) -> Result<(), HostError> {
+        let mut renderer = self.renderer.lock().unwrap_or_else(|e| e.into_inner());
+        renderer.clear_expressions();
         Ok(())
     }
 
@@ -769,16 +968,10 @@ mod tests {
         Some(RendererHandle::new(renderer))
     }
 
+    /// Delegates to [`crate::test_support`], which resolves the git-ignored
+    /// `test-models.json` as well as `L2D_TEST_MODEL`.
     fn test_model_path() -> std::path::PathBuf {
-        let path = std::env::var_os("L2D_TEST_MODEL")
-            .map(std::path::PathBuf::from)
-            .expect("set L2D_TEST_MODEL to a .model3.json before running this test");
-        assert!(
-            path.is_file(),
-            "L2D_TEST_MODEL does not exist: {}",
-            path.display()
-        );
-        path
+        crate::test_support::test_model_path()
     }
 
     #[test]
@@ -813,6 +1006,25 @@ mod tests {
             return;
         };
         handle.tap().unwrap();
+    }
+
+    #[test]
+    fn handle_get_parameters_without_model_is_empty() {
+        let Some(handle) = try_new_handle() else {
+            eprintln!("skip: no GPU available for headless renderer");
+            return;
+        };
+        let parameters = handle.get_parameters().unwrap();
+        assert!(
+            parameters.is_empty(),
+            "no model is loaded, so the panel must get an empty snapshot"
+        );
+        // The mutating calls are no-ops without a stage; they must not panic.
+        handle.set_parameter_override(0, 0.5).unwrap();
+        handle.set_parameter_repeat(0, Some(true)).unwrap();
+        handle.set_model_repeat_override(Some(false)).unwrap();
+        handle.clear_parameter_override(0).unwrap();
+        handle.clear_parameter_overrides().unwrap();
     }
 
     #[test]
@@ -875,6 +1087,98 @@ mod tests {
         );
     }
 
+    /// Pins, releases, and repeat overrides must survive the animator's
+    /// per-frame reset to model defaults: `ModelAnimator::update` calls
+    /// `reset_parameters()` first and `apply_parameter_overrides()` after the
+    /// controllers, so a manual pin has to come back every frame.
+    #[test]
+    #[ignore = "requires a GPU and a licensed test model (test-models.json or L2D_TEST_MODEL)"]
+    fn parameter_overrides_and_repeat_round_trip_through_the_handle() {
+        let Some(handle) = try_new_handle() else {
+            panic!("this test needs a GPU adapter");
+        };
+        let model_path = test_model_path();
+        handle
+            .load_model(
+                model_path.to_string_lossy().to_string(),
+                Vec::new(),
+                Vec::new(),
+            )
+            .unwrap();
+
+        let parameters = handle.get_parameters().unwrap();
+        assert!(
+            !parameters.is_empty(),
+            "a loaded model must expose parameters"
+        );
+        let Some(parameter) = parameters.iter().find(|p| p.maximum > p.minimum) else {
+            panic!("model exposes no parameter with a usable range");
+        };
+        let index = parameter.index;
+        let expected = parameter.minimum + (parameter.maximum - parameter.minimum) * 0.5;
+
+        handle.set_parameter_override(index, 0.5).unwrap();
+        let pinned = handle
+            .get_parameters()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.index == index)
+            .unwrap();
+        let pinned_value = pinned.override_value.expect("override must be stored");
+        assert!(
+            (pinned_value - expected).abs() < 1e-4,
+            "normalized 0.5 must map to the range midpoint: {pinned_value} vs {expected}"
+        );
+
+        // A rendered frame resets parameters to defaults and re-applies
+        // overrides; the pin must still be there afterwards.
+        handle.render_to_texture().unwrap();
+        let after_frame = handle
+            .get_parameters()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.index == index)
+            .unwrap();
+        let after_value = after_frame
+            .override_value
+            .expect("the per-frame reset must not drop a manual override");
+        assert!(
+            (after_value - pinned_value).abs() < 1e-6,
+            "the per-frame reset must keep the pinned value, not just the pin: \
+             {after_value} vs {pinned_value}"
+        );
+
+        // Per-parameter repeat override flips the effective flag, and the
+        // model-wide override wins over it.
+        let flipped = !after_frame.repeat;
+        handle.set_parameter_repeat(index, Some(flipped)).unwrap();
+        assert_eq!(
+            handle
+                .get_parameters()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.index == index)
+                .unwrap()
+                .repeat,
+            flipped
+        );
+        handle.set_model_repeat_override(Some(true)).unwrap();
+        assert!(
+            handle.get_parameters().unwrap().iter().all(|p| p.repeat),
+            "the model-wide repeat override applies to every parameter"
+        );
+
+        handle.clear_parameter_overrides().unwrap();
+        assert!(
+            handle
+                .get_parameters()
+                .unwrap()
+                .iter()
+                .all(|p| p.override_value.is_none()),
+            "clear_parameter_overrides must release every pin"
+        );
+    }
+
     #[test]
     fn should_emit_failed_emits_first_and_every_60th_duplicate() {
         let mut last = None;
@@ -908,14 +1212,18 @@ mod tests {
     /// frames keep completing (the equivalent of `FrameEvent::Updated`
     /// continuing to flow).
     #[test]
-    #[ignore = "requires a GPU and L2D_TEST_MODEL"]
+    #[ignore = "requires a GPU and a licensed test model (test-models.json or L2D_TEST_MODEL)"]
     fn out_of_lock_wait_survives_concurrent_control_calls() {
         let Some(handle) = try_new_handle() else {
             panic!("this test needs a GPU adapter");
         };
         let model_path = test_model_path();
         handle
-            .load_model(model_path.to_string_lossy().to_string())
+            .load_model(
+                model_path.to_string_lossy().to_string(),
+                Vec::new(),
+                Vec::new(),
+            )
             .unwrap();
         let groups = handle.get_motion_groups().unwrap();
 
@@ -991,7 +1299,7 @@ mod tests {
     ///   L2D_STRESS_ITERS=500 \
     ///   cargo test -p mocari_host --release stress_load_model_during_frame_loop -- --ignored --nocapture
     #[test]
-    #[ignore = "requires a GPU and L2D_STRESS_MODELS or L2D_TEST_MODEL"]
+    #[ignore = "requires a GPU and a licensed test model (test-models.json, L2D_TEST_MODEL, or L2D_STRESS_MODELS)"]
     fn stress_load_model_during_frame_loop() {
         let Some(handle) = try_new_handle() else {
             eprintln!("skip: no GPU available for headless renderer");
@@ -999,27 +1307,24 @@ mod tests {
         };
         let handle = Arc::new(handle);
 
-        let models: Vec<String> = std::env::var("L2D_STRESS_MODELS")
-            .or_else(|_| std::env::var("L2D_TEST_MODEL"))
-            .expect("set L2D_STRESS_MODELS or L2D_TEST_MODEL")
-            .split(';')
-            .map(|p| p.trim().to_string())
-            .filter(|p| !p.is_empty())
+        // `L2D_STRESS_MODELS`, else the config file's `stress` list, else
+        // every model discovered under its `directory`. Missing paths are a
+        // hard error here (the resolver validates them), unlike the old
+        // silent skip that made a typo look like a clean run.
+        let models: Vec<String> = crate::test_support::stress_model_paths()
+            .iter()
+            .map(|path| path.to_string_lossy().to_string())
             .collect();
         assert!(!models.is_empty(), "no test models configured");
-        for m in &models {
-            if !Path::new(m).exists() {
-                eprintln!("skip: model not found: {m}");
-                return;
-            }
-        }
         let iters: u32 = std::env::var("L2D_STRESS_ITERS")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(500);
 
         // Prime with the first model so the worker has something to render.
-        handle.load_model(models[0].clone()).unwrap();
+        handle
+            .load_model(models[0].clone(), Vec::new(), Vec::new())
+            .unwrap();
 
         let renderer = handle.renderer.clone();
         let stop = Arc::new(AtomicBool::new(false));
@@ -1074,7 +1379,10 @@ mod tests {
             // returns Err (via its `catch_unwind`) — exactly the recoverable
             // error the Dart side handles in production. The teardown-AV
             // guard does not depend on every load succeeding.
-            if handle.load_model(model.clone()).is_ok() {
+            if handle
+                .load_model(model.clone(), Vec::new(), Vec::new())
+                .is_ok()
+            {
                 loaded += 1;
             }
             let _ = handle.trigger_motion("idle".to_string());

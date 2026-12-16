@@ -1,4 +1,5 @@
 import 'package:live2d_viewer/providers/renderer_provider.dart';
+import 'package:live2d_viewer/src/rust/render/parameters.dart';
 import 'package:live2d_viewer/src/rust/render/frame_driver.dart';
 
 /// Test-only no-op renderer API.
@@ -9,12 +10,36 @@ class StubRendererApi implements RendererApi {
   Future<void> initialize() async {}
 
   @override
-  Future<ModelLoadResult> loadModel(String path) async {
+  Future<ModelLoadResult> loadModel(
+    String path, {
+    List<MotionGroupInput> importedMotions = const [],
+    List<ExpressionInput> importedExpressions = const [],
+  }) async {
     return const ModelLoadResult(motionGroups: []);
   }
 
   @override
+  Future<MotionGroupsResult> replaceImportedMotions(
+    List<MotionGroupInput> importedMotions,
+  ) async {
+    return const MotionGroupsResult(motionGroups: [], importedMotionGroups: []);
+  }
+
+  @override
+  Future<ExpressionsResult> replaceImportedExpressions(
+    List<ExpressionInput> importedExpressions,
+  ) async {
+    return const ExpressionsResult(expressions: [], importedExpressions: []);
+  }
+
+  @override
   Future<void> triggerMotion(String group) async {}
+
+  @override
+  Future<void> playExpression(String name) async {}
+
+  @override
+  Future<void> clearExpressions() async {}
 
   @override
   Future<void> resetGesture() async {}
@@ -38,6 +63,35 @@ class StubRendererApi implements RendererApi {
 
   @override
   Future<void> panEnd() async {}
+
+  @override
+  Future<void> setLookAt(
+    double x,
+    double y,
+    int surfaceW,
+    int surfaceH,
+  ) async {}
+
+  @override
+  Future<void> clearLookAt() async {}
+
+  @override
+  Future<List<ParameterSnapshot>> getParameters() async => const [];
+
+  @override
+  Future<void> setParameterOverride(int index, double normalized) async {}
+
+  @override
+  Future<void> clearParameterOverride(int index) async {}
+
+  @override
+  Future<void> clearParameterSettings() async {}
+
+  @override
+  Future<void> setParameterRepeat(int index, bool? repeat) async {}
+
+  @override
+  Future<void> setModelRepeatOverride(bool? repeat) async {}
 
   @override
   Future<void> resize(int width, int height) async {}

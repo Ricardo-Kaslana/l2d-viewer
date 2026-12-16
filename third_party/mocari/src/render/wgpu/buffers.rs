@@ -1,11 +1,9 @@
-use std::ops::Range;
-
 use wgpu::util::DeviceExt;
 
 use crate::moc3::{Moc3DrawableBlendMode, Moc3DrawableMesh};
 use crate::render::common::{
     ClippingRect, DrawableInfo, DrawableVertex, draw_order_indices_from, encode_indices,
-    encode_vertices_from_drawable, encode_vertices_into,
+    encode_vertices_from_drawable,
 };
 
 pub fn drawable_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
@@ -46,19 +44,27 @@ pub fn drawable_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
 
 #[derive(Debug)]
 pub struct WgpuDrawableBuffers {
+    vertex_revision: usize,
+    /// The model-wide vertex buffer every drawable shares.
+    vertex_buffer: wgpu::Buffer,
+    vertex_offset: u64,
+    vertex_len: u64,
     index_buffer: wgpu::Buffer,
     vertex_count: u32,
     index_count: u32,
-    vertex_bytes: Vec<u8>,
     indices: Vec<u16>,
     info: DrawableInfo,
-    vertex_offset: u64,
-    vertex_len: u64,
 }
 
 impl WgpuDrawableBuffers {
-    pub fn vertex_range(&self) -> Range<u64> {
-        self.vertex_offset..self.vertex_offset + self.vertex_len
+    pub fn vertex_buffer(&self) -> &wgpu::Buffer {
+        &self.vertex_buffer
+    }
+
+    /// The drawable's own bytes inside the shared vertex buffer.
+    pub fn vertex_buffer_slice(&self) -> wgpu::BufferSlice<'_> {
+        self.vertex_buffer
+            .slice(self.vertex_offset..self.vertex_offset + self.vertex_len)
     }
 
     pub fn index_buffer(&self) -> &wgpu::Buffer {
@@ -118,8 +124,11 @@ impl WgpuDrawableBuffers {
 pub struct WgpuMeshBuffers {
     drawables: Vec<WgpuDrawableBuffers>,
     draw_order_indices: Vec<usize>,
-    shared_vertex_buffer: wgpu::Buffer,
-    scratch: Vec<u8>,
+    /// Shadow copy of the shared vertex buffer, used to detect changed bytes
+    /// and as the staging source for the single upload per frame.
+    vertex_shadow: Vec<u8>,
+    /// Reused encode target for one drawable's vertices.
+    vertex_scratch: Vec<u8>,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -185,48 +194,33 @@ pub enum WgpuMeshUpdateError {
 
 impl WgpuMeshBuffers {
     pub fn from_drawables(device: &wgpu::Device, meshes: &[Moc3DrawableMesh]) -> Option<Self> {
-        let total_bytes: usize = meshes
-            .iter()
-            .map(|m| m.vertices().len() * DrawableVertex::STRIDE)
-            .sum();
-        let mut scratch = vec![0u8; total_bytes];
-
-        let mut drawables = Vec::with_capacity(meshes.len());
-        let mut offset: u64 = 0;
+        // One vertex buffer for the whole model: several hundred per-drawable
+        // buffers turn the per-frame upload into one write per drawable, which
+        // costs more CPU than the bytes themselves (measured at ~3 ms/frame for
+        // an 878-drawable model).
+        let mut vertex_shadow = Vec::new();
+        let mut scratch = Vec::new();
         for mesh in meshes {
-            let vertex_count = u32::try_from(mesh.vertices().len()).ok()?;
-            let index_count = u32::try_from(mesh.indices().len()).ok()?;
-            let byte_len = mesh.vertices().len() * DrawableVertex::STRIDE;
-
-            let slot = &mut scratch[offset as usize..offset as usize + byte_len];
-            encode_vertices_into(mesh, slot);
-
-            let index_bytes = encode_indices(mesh.indices());
-            let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("live2d.drawable.indices"),
-                contents: &index_bytes,
-                usage: wgpu::BufferUsages::INDEX,
-            });
-
-            drawables.push(WgpuDrawableBuffers {
-                index_buffer,
-                vertex_count,
-                index_count,
-                vertex_bytes: slot.to_vec(),
-                indices: mesh.indices().to_vec(),
-                info: DrawableInfo::from_mesh(mesh),
-                vertex_offset: offset,
-                vertex_len: byte_len as u64,
-            });
-            offset += byte_len as u64;
+            encode_vertices_from_drawable(mesh, &mut scratch);
+            vertex_shadow.extend_from_slice(&scratch);
         }
-
-        let shared_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("live2d.shared.vertices"),
-            contents: &scratch,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        });
-
+        let spans = vertex_spans(meshes.iter().map(|mesh| mesh.vertices().len()));
+        if u64::try_from(vertex_shadow.len()).ok()?
+            != spans.last().map_or(0, |&(offset, len)| offset + len)
+        {
+            return None;
+        }
+        let vertex_buffer = create_shared_vertex_buffer(device, &vertex_shadow);
+        let mut drawables = Vec::with_capacity(meshes.len());
+        for (mesh, (vertex_offset, vertex_len)) in meshes.iter().zip(spans) {
+            drawables.push(create_wgpu_drawable_buffers(
+                device,
+                mesh,
+                &vertex_buffer,
+                vertex_offset,
+                vertex_len,
+            )?);
+        }
         let draw_order_indices = draw_order_indices_from(
             drawables.len(),
             |index| drawables[index].draw_order(),
@@ -236,13 +230,9 @@ impl WgpuMeshBuffers {
         Some(Self {
             drawables,
             draw_order_indices,
-            shared_vertex_buffer,
-            scratch,
+            vertex_shadow,
+            vertex_scratch: Vec::new(),
         })
-    }
-
-    pub fn vertex_buffer(&self) -> &wgpu::Buffer {
-        &self.shared_vertex_buffer
     }
 
     pub fn drawables(&self) -> &[WgpuDrawableBuffers] {
@@ -280,48 +270,61 @@ impl WgpuMeshBuffers {
         }
 
         for (drawable_index, (drawable, mesh)) in self.drawables.iter().zip(meshes).enumerate() {
-            validate_drawable_update(drawable_index, drawable, mesh)?;
+            if drawable.vertex_revision != mesh.vertex_revision() {
+                validate_drawable_update(drawable_index, drawable, mesh)?;
+            }
         }
 
-        let mut tmp = Vec::new();
+        let mut scratch = std::mem::take(&mut self.vertex_scratch);
+        let mut dirty_start: Option<u64> = None;
+        let mut dirty_end = 0u64;
         let mut uploads = 0;
-        let mut min_off: Option<u64> = None;
-        let mut max_end: u64 = 0;
         let mut bounds_changed = false;
         let mut visibility_changed = false;
         let mut order_changed = false;
-
         for (drawable, mesh) in self.drawables.iter_mut().zip(meshes) {
-            encode_vertices_from_drawable(mesh, &mut tmp);
-            if tmp != drawable.vertex_bytes && !tmp.is_empty() {
-                let off = drawable.vertex_offset as usize;
-                let len = drawable.vertex_len as usize;
-                self.scratch[off..off + len].copy_from_slice(&tmp);
-                std::mem::swap(&mut drawable.vertex_bytes, &mut tmp);
-                uploads += 1;
-                let start = drawable.vertex_offset;
-                let end = drawable.vertex_offset + drawable.vertex_len;
-                min_off = Some(min_off.map_or(start, |m: u64| m.min(start)));
-                max_end = max_end.max(end);
+            let vertices_changed = drawable.vertex_revision != mesh.vertex_revision();
+            if vertices_changed {
+                encode_vertices_from_drawable(mesh, &mut scratch);
+                let encoded_fits = u64::try_from(scratch.len()) == Ok(drawable.vertex_len);
+                if encoded_fits
+                    && stage_vertex_update(
+                        &mut self.vertex_shadow,
+                        drawable.vertex_offset,
+                        &scratch,
+                    )
+                {
+                    dirty_start = Some(
+                        dirty_start.map_or(drawable.vertex_offset, |low| low.min(drawable.vertex_offset)),
+                    );
+                    dirty_end = dirty_end.max(drawable.vertex_offset + drawable.vertex_len);
+                    uploads += 1;
+                }
             }
             let was_visible = drawable.is_visible();
-            order_changed |= drawable.draw_order() != mesh.draw_order()
-                || drawable.render_order() != mesh.render_order();
             let old_bounds = drawable.info.bounds();
-            drawable.info.update_dynamic_from_mesh(mesh);
-            let is_visible = !drawable.is_empty() && drawable.info.is_visible();
+            order_changed |= crate::core::draw_order_from_raw(drawable.draw_order())
+                != crate::core::draw_order_from_raw(mesh.draw_order())
+                || drawable.render_order() != mesh.render_order();
+            drawable.info.update(mesh, vertices_changed);
             bounds_changed |= old_bounds != drawable.info.bounds();
-            visibility_changed |= was_visible != is_visible;
+            visibility_changed |= was_visible != drawable.is_visible();
+            drawable.vertex_revision = mesh.vertex_revision();
         }
-
-        if let Some(start) = min_off {
+        self.vertex_scratch = scratch;
+        // One upload per frame covers every changed drawable. Drawables are
+        // packed in model order, so an animated model's changed span is
+        // contiguous enough that the copy stays negligible next to the
+        // per-drawable submit cost it replaces.
+        if let Some(start) = dirty_start
+            && let Some(buffer) = self.drawables.first().map(WgpuDrawableBuffers::vertex_buffer)
+        {
             queue.write_buffer(
-                &self.shared_vertex_buffer,
+                buffer,
                 start,
-                &self.scratch[start as usize..max_end as usize],
+                &self.vertex_shadow[start as usize..dirty_end as usize],
             );
         }
-
         if order_changed {
             self.draw_order_indices = draw_order_indices_from(
                 self.drawables.len(),
@@ -423,5 +426,129 @@ fn validate_unchanged<T: PartialEq + ?Sized>(
         Ok(())
     } else {
         Err(error)
+    }
+}
+
+pub fn create_wgpu_drawable_buffers(
+    device: &wgpu::Device,
+    mesh: &Moc3DrawableMesh,
+    vertex_buffer: &wgpu::Buffer,
+    vertex_offset: u64,
+    vertex_len: u64,
+) -> Option<WgpuDrawableBuffers> {
+    let index_bytes = encode_indices(mesh.indices());
+    let vertex_count = u32::try_from(mesh.vertices().len()).ok()?;
+    let index_count = u32::try_from(mesh.indices().len()).ok()?;
+    let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("live2d.drawable.indices"),
+        contents: &index_bytes,
+        usage: wgpu::BufferUsages::INDEX,
+    });
+
+    Some(WgpuDrawableBuffers {
+        vertex_revision: mesh.vertex_revision(),
+        vertex_buffer: vertex_buffer.clone(),
+        vertex_offset,
+        vertex_len,
+        index_buffer,
+        vertex_count,
+        index_count,
+        indices: mesh.indices().to_vec(),
+        info: DrawableInfo::from_mesh(mesh),
+    })
+}
+
+/// Creates the model-wide vertex buffer.
+///
+/// wgpu rejects zero-sized buffers; a degenerate model gets a minimal one and
+/// never draws from it because every drawable reports `is_empty()`.
+fn create_shared_vertex_buffer(device: &wgpu::Device, contents: &[u8]) -> wgpu::Buffer {
+    let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
+    if contents.is_empty() {
+        return device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("live2d.drawable.vertices"),
+            size: 4,
+            usage,
+            mapped_at_creation: false,
+        });
+    }
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("live2d.drawable.vertices"),
+        contents,
+        usage,
+    })
+}
+
+/// Byte offset and length of every drawable inside the shared vertex buffer.
+///
+/// The offsets stay `COPY_BUFFER_ALIGNMENT`-aligned because
+/// [`DrawableVertex::STRIDE`] is a multiple of four, which is what
+/// `Queue::write_buffer` requires.
+fn vertex_spans(vertex_counts: impl IntoIterator<Item = usize>) -> Vec<(u64, u64)> {
+    let stride = DrawableVertex::STRIDE as u64;
+    let mut offset = 0u64;
+    vertex_counts
+        .into_iter()
+        .map(|count| {
+            let len = u64::try_from(count).unwrap_or(0) * stride;
+            let span = (offset, len);
+            offset += len;
+            span
+        })
+        .collect()
+}
+
+/// Copies a drawable's encoded vertices into the shadow buffer.
+///
+/// Returns `false` when the shadow already holds those bytes, which is common
+/// for drawables whose vertex revision changed without a visible difference;
+/// re-uploading them would cost a staging copy for every drawable in the model.
+fn stage_vertex_update(shadow: &mut [u8], offset: u64, bytes: &[u8]) -> bool {
+    let Ok(start) = usize::try_from(offset) else {
+        return false;
+    };
+    let Some(end) = start.checked_add(bytes.len()) else {
+        return false;
+    };
+    let Some(slot) = shadow.get_mut(start..end) else {
+        return false;
+    };
+    if slot == bytes {
+        return false;
+    }
+    slot.copy_from_slice(bytes);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vertex_spans_are_contiguous_and_upload_aligned() {
+        let spans = vertex_spans([3usize, 0, 5]);
+        assert_eq!(spans, [(0, 132), (132, 0), (132, 220)]);
+        for &(offset, _) in &spans {
+            assert_eq!(offset % 4, 0, "write_buffer needs a four-byte alignment");
+        }
+        assert_eq!(spans.last().unwrap().0 + spans.last().unwrap().1, 352);
+    }
+
+    #[test]
+    fn stage_vertex_update_reports_only_changed_bytes() {
+        let mut shadow = vec![0u8; 8];
+        assert!(stage_vertex_update(&mut shadow, 0, &[1, 2, 3, 4]));
+        assert_eq!(shadow, [1, 2, 3, 4, 0, 0, 0, 0]);
+
+        // Identical bytes do not count as an upload.
+        assert!(!stage_vertex_update(&mut shadow, 0, &[1, 2, 3, 4]));
+
+        // A later drawable reuses its own span.
+        assert!(stage_vertex_update(&mut shadow, 4, &[5, 6, 7, 8]));
+        assert_eq!(shadow, [1, 2, 3, 4, 5, 6, 7, 8]);
+
+        // Out-of-range writes are ignored instead of panicking.
+        assert!(!stage_vertex_update(&mut shadow, 6, &[9, 9, 9, 9]));
+        assert_eq!(shadow, [1, 2, 3, 4, 5, 6, 7, 8]);
     }
 }

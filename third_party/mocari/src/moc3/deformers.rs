@@ -2,14 +2,15 @@ use crate::{Result, core::Vector2};
 
 use super::{
     Moc3CountInfo, Moc3Header, Moc3SectionOffsets,
+    blend_shapes::{EvaluatedBlendShapes, add_weighted_positions},
     compose::{
         ComposedDeformer, ComposedDeformers, ComposedRotation, ComposedWarp, apply_composed_parent,
         parent_colors, parent_opacity_accum, parent_rotation_angle, parent_scale_accum,
     },
-    keyform_bindings::{Moc3KeyformBindings, Moc3KeyformSlot, Moc3KeyformSlots},
+    keyform_bindings::{Moc3KeyformBindings, Moc3KeyformSlot},
     parse::{
-        invalid_moc3, read_bool_section, read_f32_section, read_f32_section_or_default,
-        read_i32_section, read_i32_section_or_default, to_usize,
+        invalid_moc3, read_bool_section, read_color_channels, read_f32_section,
+        read_f32_section_or_default, read_i32_section, read_i32_section_or_default, to_usize,
     },
 };
 
@@ -69,6 +70,7 @@ struct InterpolatedRotation {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Moc3Deformers {
     parent_deformer_indices: Vec<i32>,
+    evaluation_order: Vec<usize>,
     deformer_kinds: Vec<Moc3DeformerKind>,
     specific_indices: Vec<i32>,
     warp_keyform_binding_band_indices: Vec<i32>,
@@ -95,9 +97,6 @@ pub struct Moc3Deformers {
     rotation_keyform_color_begin_indices: Vec<i32>,
     keyform_multiply_colors: [Vec<f32>; 3],
     keyform_screen_colors: [Vec<f32>; 3],
-    /// Deformer indices sorted by parent-chain depth, cached at parse time so
-    /// `compose` does not re-sort every frame.
-    depth_order: Vec<usize>,
 }
 
 impl Moc3Deformers {
@@ -140,14 +139,18 @@ impl Moc3Deformers {
             })
             .collect::<Result<Vec<_>>>()?;
 
-        let mut deformers = Self {
-            parent_deformer_indices: read_i32_section(
-                bytes,
-                &offsets,
-                DEFORMER_PARENT_DEFORMER_INDICES_SLOT,
-                deformer_count,
-                endianness,
-            )?,
+        let parent_deformer_indices = read_i32_section(
+            bytes,
+            &offsets,
+            DEFORMER_PARENT_DEFORMER_INDICES_SLOT,
+            deformer_count,
+            endianness,
+        )?;
+        let evaluation_order = super::parse::hierarchy_order(&parent_deformer_indices)
+            .ok_or_else(|| invalid_moc3("invalid deformer hierarchy"))?;
+        Ok(Self {
+            parent_deformer_indices,
+            evaluation_order,
             deformer_kinds,
             specific_indices: read_i32_section(
                 bytes,
@@ -318,68 +321,51 @@ impl Moc3Deformers {
                 endianness,
                 0.0,
             )?,
-            depth_order: Vec::new(),
-        };
-        let mut order: Vec<usize> = (0..deformers.deformer_kinds.len()).collect();
-        order.sort_by_key(|&idx| deformers.deformer_depth(idx));
-        deformers.depth_order = order;
-        Ok(deformers)
-    }
-
-    pub(super) fn deformer_count(&self) -> usize {
-        self.deformer_kinds.len()
-    }
-
-    pub(super) fn parent_deformer_index(&self, index: usize) -> Option<i32> {
-        self.parent_deformer_indices.get(index).copied()
-    }
-
-    /// Returns the keyform binding band driving a deformer, if any.
-    pub(super) fn deformer_keyform_binding_band_index(&self, index: usize) -> Option<i32> {
-        let specific = usize::try_from(*self.specific_indices.get(index)?).ok()?;
-        match self.deformer_kinds.get(index)? {
-            Moc3DeformerKind::Warp => self
-                .warp_keyform_binding_band_indices
-                .get(specific)
-                .copied(),
-            Moc3DeformerKind::Rotation => self
-                .rotation_keyform_binding_band_indices
-                .get(specific)
-                .copied(),
-        }
-    }
-
-    /// Deformer indices in parent-before-child order.
-    pub(super) fn depth_order(&self) -> &[usize] {
-        &self.depth_order
+        })
     }
 
     pub(super) fn compose(
         &self,
         bindings: &Moc3KeyformBindings,
         parameter_values: &[f32],
+        blend_shapes: &EvaluatedBlendShapes<'_>,
     ) -> Option<ComposedDeformers> {
         let count = self.deformer_kinds.len();
         let mut composed: Vec<Option<ComposedDeformer>> = vec![None; count];
-        for &idx in &self.depth_order {
+        for &idx in &self.evaluation_order {
             let parent = *self.parent_deformer_indices.get(idx)?;
             let specific = usize::try_from(*self.specific_indices.get(idx)?).ok()?;
+            let parent_inactive = parent >= 0
+                && matches!(
+                    composed.get(usize::try_from(parent).ok()?)?.as_ref()?,
+                    ComposedDeformer::Inactive
+                );
+            let slots = match self.deformer_kinds[idx] {
+                Moc3DeformerKind::Warp => {
+                    self.warp_keyform_slots(specific, bindings, parameter_values)?
+                }
+                Moc3DeformerKind::Rotation => {
+                    self.rotation_keyform_slots(specific, bindings, parameter_values)?
+                }
+            };
+            if parent_inactive || slots.is_empty() {
+                composed[idx] = Some(ComposedDeformer::Inactive);
+                continue;
+            }
             let composed_deformer = match *self.deformer_kinds.get(idx)? {
                 Moc3DeformerKind::Warp => {
-                    let slots = self.warp_keyform_slots(specific, bindings, parameter_values)?;
                     let mut grid = self.interpolated_warp_grid(specific, &slots)?;
+                    blend_shapes.for_each_warp_keyform(specific, |target, weight| {
+                        let source = self.warp_positions(specific, target)?;
+                        add_weighted_positions(&mut grid, source, weight)
+                    })?;
                     let cols = usize::try_from(*self.warp_cols.get(specific)?).ok()?;
                     let rows = usize::try_from(*self.warp_rows.get(specific)?).ok()?;
                     for point in &mut grid {
                         *point = apply_composed_parent(&composed, parent, *point)?;
                     }
                     let scale_accum = parent_scale_accum(&composed, parent);
-                    let opacity = self.interpolated_warp_opacity(
-                        specific,
-                        &slots,
-                        bindings,
-                        parameter_values,
-                    )?;
+                    let opacity = self.interpolated_warp_opacity(specific, &slots)?;
                     let opacity_accum = opacity * parent_opacity_accum(&composed, parent);
                     let (multiply_color, screen_color) = compose_colors(
                         self.interpolated_warp_colors(specific, &slots)?,
@@ -396,19 +382,12 @@ impl Moc3Deformers {
                     })
                 }
                 Moc3DeformerKind::Rotation => {
-                    let slots =
-                        self.rotation_keyform_slots(specific, bindings, parameter_values)?;
-                    let rotation = self.interpolated_rotation(specific, &slots)?;
+                    let rotation = self.interpolated_rotation(specific, &slots, blend_shapes)?;
                     let origin = apply_composed_parent(&composed, parent, rotation.translation)?;
                     let parent_angle =
                         parent_rotation_angle(&composed, parent, origin, rotation.translation)?;
                     let scale_accum = parent_scale_accum(&composed, parent);
-                    let opacity = self.interpolated_rotation_opacity(
-                        specific,
-                        &slots,
-                        bindings,
-                        parameter_values,
-                    )?;
+                    let opacity = self.interpolated_rotation_opacity(specific, &slots)?;
                     let opacity_accum = opacity * parent_opacity_accum(&composed, parent);
                     let (multiply_color, screen_color) = compose_colors(
                         self.interpolated_rotation_colors(specific, &slots)?,
@@ -435,28 +414,24 @@ impl Moc3Deformers {
         ))
     }
 
-    fn deformer_depth(&self, index: usize) -> usize {
-        let mut depth = 0usize;
-        let mut current = index;
-        loop {
-            let parent = self
-                .parent_deformer_indices
-                .get(current)
-                .copied()
-                .unwrap_or(-1);
-            if parent < 0 {
-                break;
-            }
-            current = match usize::try_from(parent) {
-                Ok(value) => value,
-                Err(_) => break,
+    pub(super) fn add_parameter_dependencies(
+        &self,
+        mut parent: i32,
+        bindings: &Moc3KeyformBindings,
+        parameters: &mut Vec<usize>,
+    ) -> Option<()> {
+        while let Ok(index) = usize::try_from(parent) {
+            let specific = usize::try_from(*self.specific_indices.get(index)?).ok()?;
+            let band = match self.deformer_kinds.get(index)? {
+                Moc3DeformerKind::Warp => *self.warp_keyform_binding_band_indices.get(specific)?,
+                Moc3DeformerKind::Rotation => {
+                    *self.rotation_keyform_binding_band_indices.get(specific)?
+                }
             };
-            depth += 1;
-            if depth > self.parent_deformer_indices.len() {
-                break;
-            }
+            bindings.add_band_parameters(band, parameters);
+            parent = *self.parent_deformer_indices.get(index)?;
         }
-        depth
+        Some(())
     }
 
     fn warp_keyform_slots(
@@ -464,7 +439,7 @@ impl Moc3Deformers {
         warp_index: usize,
         bindings: &Moc3KeyformBindings,
         parameter_values: &[f32],
-    ) -> Option<Moc3KeyformSlots> {
+    ) -> Option<Vec<Moc3KeyformSlot>> {
         let keyform_count = usize::try_from(*self.warp_keyform_counts.get(warp_index)?).ok()?;
         bindings.keyform_slots(
             *self.warp_keyform_binding_band_indices.get(warp_index)?,
@@ -478,7 +453,7 @@ impl Moc3Deformers {
         rotation_index: usize,
         bindings: &Moc3KeyformBindings,
         parameter_values: &[f32],
-    ) -> Option<Moc3KeyformSlots> {
+    ) -> Option<Vec<Moc3KeyformSlot>> {
         let keyform_count =
             usize::try_from(*self.rotation_keyform_counts.get(rotation_index)?).ok()?;
         bindings.keyform_slots(
@@ -501,13 +476,8 @@ impl Moc3Deformers {
 
         for slot in slots {
             let keyform_index = begin.checked_add(slot.local_index)?;
-            let source = self.warp_grid_xys(warp_index, keyform_index)?;
-            for (target, xy) in grid.iter_mut().zip(source.chunks_exact(2)) {
-                *target = Vector2::new(
-                    target.x() + xy[0] * slot.weight,
-                    target.y() + xy[1] * slot.weight,
-                );
-            }
+            let source = self.warp_positions(warp_index, keyform_index)?;
+            add_weighted_positions(&mut grid, source, slot.weight)?;
         }
 
         Some(grid)
@@ -517,6 +487,7 @@ impl Moc3Deformers {
         &self,
         rotation_index: usize,
         slots: &[Moc3KeyformSlot],
+        blend_shapes: &EvaluatedBlendShapes<'_>,
     ) -> Option<InterpolatedRotation> {
         let begin =
             usize::try_from(*self.rotation_keyform_begin_indices.get(rotation_index)?).ok()?;
@@ -542,6 +513,16 @@ impl Moc3Deformers {
                 * slot.weight;
         }
 
+        blend_shapes.for_each_rotation_keyform(rotation_index, |keyform_index, weight| {
+            angle += *self.rotation_keyform_angles.get(keyform_index)? * weight;
+            translation = Vector2::new(
+                translation.x() + *self.rotation_keyform_origin_xs.get(keyform_index)? * weight,
+                translation.y() + *self.rotation_keyform_origin_ys.get(keyform_index)? * weight,
+            );
+            scale += *self.rotation_keyform_scales.get(keyform_index)? * weight;
+            Some(())
+        })?;
+
         Some(InterpolatedRotation {
             angle_degrees: *self.rotation_base_angles.get(rotation_index)? + angle,
             translation,
@@ -555,13 +536,7 @@ impl Moc3Deformers {
         &self,
         warp_index: usize,
         slots: &[Moc3KeyformSlot],
-        bindings: &Moc3KeyformBindings,
-        parameter_values: &[f32],
     ) -> Option<f32> {
-        let band_index = *self.warp_keyform_binding_band_indices.get(warp_index)?;
-        if bindings.band_out_of_range(band_index, parameter_values)? {
-            return Some(0.0);
-        }
         let begin = usize::try_from(*self.warp_keyform_begin_indices.get(warp_index)?).ok()?;
         let mut opacity = 0.0f32;
         for slot in slots {
@@ -589,15 +564,7 @@ impl Moc3Deformers {
         &self,
         rotation_index: usize,
         slots: &[Moc3KeyformSlot],
-        bindings: &Moc3KeyformBindings,
-        parameter_values: &[f32],
     ) -> Option<f32> {
-        let band_index = *self
-            .rotation_keyform_binding_band_indices
-            .get(rotation_index)?;
-        if bindings.band_out_of_range(band_index, parameter_values)? {
-            return Some(0.0);
-        }
         let begin =
             usize::try_from(*self.rotation_keyform_begin_indices.get(rotation_index)?).ok()?;
         let mut opacity = 0.0f32;
@@ -624,16 +591,14 @@ impl Moc3Deformers {
         )
     }
 
-    /// Raw `[x, y, x, y, ...]` position slice for one warp keyform; exactly
-    /// `warp_vertex_counts[warp_index] * 2` values.
-    fn warp_grid_xys(&self, warp_index: usize, keyform_index: usize) -> Option<&[f32]> {
+    fn warp_positions(&self, warp_index: usize, keyform_index: usize) -> Option<&[f32]> {
+        let vertex_count = usize::try_from(*self.warp_vertex_counts.get(warp_index)?).ok()?;
         let start = usize::try_from(
             *self
                 .warp_keyform_position_begin_indices
                 .get(keyform_index)?,
         )
         .ok()?;
-        let vertex_count = usize::try_from(*self.warp_vertex_counts.get(warp_index)?).ok()?;
         let len = vertex_count.checked_mul(2)?;
         self.keyform_position_xys
             .get(start..start.checked_add(len)?)
@@ -642,21 +607,6 @@ impl Moc3Deformers {
 
 fn interpolate_bool(value: f32) -> bool {
     (value + 0.001).trunc() != 0.0
-}
-
-fn read_color_channels(
-    bytes: &[u8],
-    offsets: &Moc3SectionOffsets,
-    slots: [usize; 3],
-    count: usize,
-    endianness: super::Endianness,
-    default: f32,
-) -> Result<[Vec<f32>; 3]> {
-    Ok([
-        read_f32_section_or_default(bytes, offsets, slots[0], count, endianness, default)?,
-        read_f32_section_or_default(bytes, offsets, slots[1], count, endianness, default)?,
-        read_f32_section_or_default(bytes, offsets, slots[2], count, endianness, default)?,
-    ])
 }
 
 fn interpolate_colors(

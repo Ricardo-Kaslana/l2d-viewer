@@ -8,7 +8,7 @@ wgpu, and the platform graphics APIs provide the model runtime and renderer.
 > sponsored by, or certified by Live2D Inc. "Live2D" and "Cubism" are
 > trademarks or registered trademarks of their respective owners.
 
-> **Version 0.2.1.** This is an MVP. Windows and Android rendering are working,
+> **Version 0.3.0.** This is an MVP. Windows and Android rendering are working,
 > but audio, hit-area input, store-ready signing, and automated GPU coverage
 > are not complete. See [`docs/STATUS.md`](docs/STATUS.md).
 
@@ -59,9 +59,9 @@ The application ships without models; see
 ## What it does
 
 - Loads standard Cubism `*.model3.json` models, `.moc3` data, textures,
-  motions, and physics.
-- Renders with a native Rust/wgpu pipeline, preserving Mocari's two-pass
-  mask/model rendering and draw order.
+  motions, expressions, and physics.
+- Renders with a native Rust/wgpu pipeline through Mocari's renderer,
+  preserving clipping-mask passes, offscreen compositing, and draw order.
 - Windows: renders into a D3D12 shared texture and displays it in Flutter
   through `Texture`.
 - Android: renders directly to a Flutter `SurfaceTexture` through a Vulkan
@@ -70,8 +70,38 @@ The application ships without models; see
 - Downloads remote ZIP packages with SHA-256 verification, path-traversal
   rejection, size limits, safe extraction, and atomic installation.
 - Persists settings, remembers the last model, and supports zoom, pan, full
-  screen, motion selection, and a configurable FPS cap.
+  screen, a fullscreen no-UI mode, pointer-driven gaze, a per-parameter panel
+  with manual pins and repeat overrides, motion selection, motion import from
+  local `*.motion3.json` files, the model's own expressions plus expression
+  import from local `*.exp3.json` files, and a configurable FPS cap.
 - Ships with no Live2D model assets. You bring a model you are licensed to use.
+
+## Keyboard shortcuts
+
+Shortcuts work while the Viewer has focus. Press **F1** (or the keyboard
+icon in the toolbar) to show the same list in the app.
+
+| Key | Action |
+| --- | --- |
+| `R` | Reset zoom and pan |
+| `+` / `=` | Zoom in |
+| `-` | Zoom out |
+| Arrow keys | Pan (hold Shift for larger steps) |
+| `T` | Tap gesture |
+| `1`-`9` | Trigger motion group 1-9 |
+| `Shift`+`1`-`9` | Trigger expression 1-9 |
+| `F` | Toggle the FPS overlay |
+| `H` | Hide or restore the UI in fullscreen |
+| `F11` | Toggle fullscreen |
+| `Esc` | Restore the UI, then leave fullscreen |
+| `F1` | Show the shortcut list |
+
+## App data
+
+Windows keeps application data in `C:\Users\<user>\.l2d-viewer\`
+(`settings.json`, `models\`, `motion-library\`, and `tmp\`). Android keeps the
+same layout under its app-private support storage; uninstalling the app
+removes it.
 
 ## Supported platforms
 
@@ -107,8 +137,9 @@ could not be established.
 - Put a model you have the right to use in a local folder and add that folder
   under **Settings → Custom model paths**.
 - Or self-host a package catalog and use **Remote models**.
-- Tests and the `render_poc` example can use a local model through
-  `L2D_TEST_MODEL`.
+- Tests resolve a local model from the git-ignored `test-models.json` or from
+  `L2D_TEST_MODEL`; `render_poc` takes a `.model3.json` path as its first
+  argument, or reads `L2D_RENDER_MODEL`.
 - Never commit a model, texture, motion, or audio file unless you can prove
   its redistribution license.
 
@@ -119,7 +150,7 @@ Read [`docs/MODELS.md`](docs/MODELS.md) before adding or distributing assets.
 - Rust `1.97.1` (pinned in `rust-toolchain.toml`)
 - Flutter `3.35.5` / Dart `3.9.2`
 - Windows: Visual Studio with the Desktop C++ workload and a D3D12-capable GPU
-- Android: JDK 17, Android SDK, and Android NDK `r26d`
+- Android: JDK 17, Android SDK, and Android NDK `r27` (`27.0.12077973`)
 - Python 3.10+ only for the optional `server/` catalog generator
 
 ## Quick start
@@ -162,14 +193,14 @@ cargo run -p mocari_host --example render_poc -- "D:\models\model\model.model3.j
 Set `ANDROID_NDK_HOME`, then use the cross-platform staging script and build:
 
 ```bash
-export ANDROID_NDK_HOME=/path/to/android-ndk-r26d
+export ANDROID_NDK_HOME=/path/to/android-ndk-r27
 bash scripts/build-android.sh
 ```
 
 On Windows PowerShell:
 
 ```powershell
-$env:ANDROID_NDK_HOME = "D:\Android\Sdk\ndk\26.3.11579264"
+$env:ANDROID_NDK_HOME = "D:\Android\Sdk\ndk\27.0.12077973"
 .\scripts\build-android.ps1 -Release
 ```
 
@@ -184,6 +215,28 @@ first.
 
 ### Test with a real model
 
+Point the ignored suite at your licensed models once, in a git-ignored config
+file:
+
+```bash
+cp test-models.example.json test-models.json   # edit "directory"
+cargo test --workspace -- --ignored
+```
+
+`directory` is scanned for `*.model3.json` (optional `model` and `stress`
+entries override the scan). `cargo run -q -p mocari_host --example test_models`
+prints what the config resolves to. To check a whole library at once, sweep it:
+the command loads every discovered model, prints a per-model line, and exits
+non-zero when one fails. `--frames N` renders several frames per model, which
+also exercises the incremental update path.
+
+```bash
+cargo run -p mocari_host --release --example sweep_models -- --frames 4
+```
+
+The environment variables still work and
+win over the file:
+
 ```bash
 export L2D_TEST_MODEL=/path/to/model/model.model3.json
 cargo test --workspace -- --ignored
@@ -194,8 +247,10 @@ $env:L2D_TEST_MODEL = "D:\models\model\model.model3.json"
 cargo test --workspace -- --ignored
 ```
 
-The stress test uses `L2D_STRESS_MODELS` (a platform-separated list of
-`.model3.json` paths) and `L2D_STRESS_ITERS`. GPU and real-device checks are
+The stress test uses `L2D_STRESS_MODELS` (a `;`-separated list of
+`.model3.json` paths) and `L2D_STRESS_ITERS`. See
+[`docs/MODELS.md`](docs/MODELS.md) for the config keys and how to feed the
+vendored crate's tests from the same file. GPU and real-device checks are
 documented in [`docs/DEBUGGING.md`](docs/DEBUGGING.md).
 
 ### Regenerate FRB bindings
@@ -225,7 +280,7 @@ See [`server/README.md`](server/README.md) and [`SECURITY.md`](SECURITY.md).
 
 ```text
 crates/mocari_host/          Rust host API, renderer, platform bridges
-crates/mocari_host/examples/ bare_triangle and render_poc
+crates/mocari_host/examples/ bare_triangle, render_poc, test_models, sweep_models
 third_party/mocari/          Vendored runtime; see UPSTREAM.md
 app/                         Flutter shell and native Android/Windows runners
 app/lib/src/rust/            Generated FRB Dart bindings
@@ -238,6 +293,8 @@ design/icon/                 Icon source and generators
 
 - No audio playback.
 - Hit-testing exists in the Rust library but is not wired to Flutter input.
+- Imported expressions are model-specific and cannot be persisted with the
+  model folder; the selected expression is not remembered across restarts.
 - No Google Play submission or store-ready release signing. Release signing is
   optional and read from `app/android/key.properties`.
 - Without signing secrets, release workflows produce debug-signed APKs. Android

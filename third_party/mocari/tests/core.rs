@@ -1,5 +1,5 @@
 mod ids {
-    use mocari::{DrawableId, Error, Id, ParameterId, PartId};
+    use mocari::{Error, Id};
 
     #[test]
     fn id_rejects_empty_strings() {
@@ -13,34 +13,32 @@ mod ids {
         assert_eq!(id.as_str(), " ParamAngleX ");
         assert_eq!(id.to_string(), " ParamAngleX ");
     }
-
-    #[test]
-    fn typed_ids_expose_their_inner_text() {
-        let parameter = ParameterId::new("ParamAngleX").unwrap();
-        let part = PartId::new("PartSegmentA").unwrap();
-        let drawable = DrawableId::new("DrawableBody").unwrap();
-
-        assert_eq!(parameter.as_str(), "ParamAngleX");
-        assert_eq!(part.as_str(), "PartSegmentA");
-        assert_eq!(drawable.as_str(), "DrawableBody");
-    }
 }
 
 mod core_parameters {
-    use mocari::core::{clamp_parameter_value, core_repeat_fold, parameter_dirty};
+    use mocari::core::core_repeat_fold;
+
+    #[test]
+    fn parameter_repeat_preserves_endpoints_and_wraps_both_directions() {
+        use mocari::core::repeat_parameter_value;
+        for (value, expected) in [
+            (0.0, 0.0),
+            (360.0, 360.0),
+            (370.0, 10.0),
+            (-10.0, 350.0),
+            (-360.0, 360.0),
+            (720.0, 0.0),
+        ] {
+            assert_eq!(repeat_parameter_value(value, 0.0, 360.0), expected);
+        }
+        assert_eq!(repeat_parameter_value(4.0, 2.0, 2.0), 2.0);
+    }
 
     fn assert_close(actual: f32, expected: f32) {
         assert!(
             (actual - expected).abs() < 0.00001,
             "expected {expected}, got {actual}"
         );
-    }
-
-    #[test]
-    fn clamps_parameter_values_to_min_max() {
-        assert_eq!(clamp_parameter_value(-2.0, -1.0, 1.0), -1.0);
-        assert_eq!(clamp_parameter_value(2.0, -1.0, 1.0), 1.0);
-        assert_eq!(clamp_parameter_value(0.25, -1.0, 1.0), 0.25);
     }
 
     #[test]
@@ -55,14 +53,6 @@ mod core_parameters {
         let value = 8_388_609.25_f32;
 
         assert_eq!(core_repeat_fold(value, 0.0, 1.0), 0.0);
-    }
-
-    #[test]
-    fn dirty_flag_treats_nan_as_dirty() {
-        assert!(!parameter_dirty(1.0, 1.0));
-        assert!(parameter_dirty(1.0, 2.0));
-        assert!(parameter_dirty(f32::NAN, 1.0));
-        assert!(parameter_dirty(1.0, f32::NAN));
     }
 }
 
@@ -81,6 +71,16 @@ mod math {
         assert_eq!(matrix.transform_y(2.0), 2.0);
         assert_eq!(matrix.invert_transform_x(20.0), 5.0);
         assert_eq!(matrix.invert_transform_y(2.0), 2.0);
+        let rotated = Matrix44::from_array([
+            0.0, 2.0, 0.0, 0.0, -3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, -4.0, 0.0, 1.0,
+        ]);
+        let inverse = rotated.inverse().unwrap();
+        let product = Matrix44::multiply(rotated.as_slice(), inverse.as_slice());
+        for (actual, expected) in product.iter().zip(Matrix44::identity().as_slice()) {
+            assert!((actual - expected).abs() < 0.00001);
+        }
+        matrix.scale(0.0, 1.0);
+        assert!(matrix.inverse().is_none());
     }
 
     #[test]
@@ -220,57 +220,9 @@ mod core_keyforms {
     }
 }
 
-mod core_update_order {
-    use mocari::core::{
-        ModelUpdateStep, semantic_model_update_order, should_affect_glues, should_blend_glues,
-        should_run_offscreen_stage,
-    };
-
-    #[test]
-    fn exposes_confirmed_semantic_model_update_order() {
-        let order = semantic_model_update_order();
-
-        assert_eq!(order.first(), Some(&ModelUpdateStep::PreUpdateDynamicFlags));
-        assert_eq!(
-            order.windows(4).position(|steps| {
-                steps
-                    == [
-                        ModelUpdateStep::UpdateParameters,
-                        ModelUpdateStep::UpdateParameterBindings,
-                        ModelUpdateStep::UpdateBlendShapeParameterBindings,
-                        ModelUpdateStep::UpdateKeyformBindings,
-                    ]
-            }),
-            Some(1)
-        );
-        assert!(
-            order
-                .iter()
-                .position(|step| *step == ModelUpdateStep::BlendArtMeshes)
-                .unwrap()
-                < order
-                    .iter()
-                    .position(|step| *step == ModelUpdateStep::TransformDeformers)
-                    .unwrap()
-        );
-        assert_eq!(order.last(), Some(&ModelUpdateStep::PostUpdateDynamicFlags));
-    }
-
-    #[test]
-    fn applies_confirmed_glue_and_offscreen_guards() {
-        assert!(!should_affect_glues(0));
-        assert!(should_affect_glues(1));
-        assert!(!should_blend_glues(4));
-        assert!(should_blend_glues(5));
-        assert!(!should_run_offscreen_stage(5));
-        assert!(should_run_offscreen_stage(6));
-    }
-}
-
 mod core_art_mesh {
     use mocari::core::{
-        Vector2, affect_art_mesh_pair, apply_art_mesh_blend_shape_delta, apply_parent_part_opacity,
-        draw_order_from_raw, reverse_coordinate_y,
+        Vector2, affect_art_mesh_pair, apply_art_mesh_blend_shape_delta, draw_order_from_raw,
     };
 
     fn assert_vec_close(actual: Vector2, expected: Vector2) {
@@ -316,15 +268,6 @@ mod core_art_mesh {
     }
 
     #[test]
-    fn reverse_coordinate_flips_y_only() {
-        let mut vertices = [Vector2::new(1.0, 2.0), Vector2::new(-3.0, -4.0)];
-
-        reverse_coordinate_y(&mut vertices);
-
-        assert_eq!(vertices, [Vector2::new(1.0, -2.0), Vector2::new(-3.0, 4.0)]);
-    }
-
-    #[test]
     fn draw_order_uses_core_int_bias_and_clamps() {
         assert_eq!(draw_order_from_raw(12.999), 13);
         assert_eq!(draw_order_from_raw(-1.0), 0);
@@ -340,10 +283,5 @@ mod core_art_mesh {
 
         assert_eq!(positions, [2.5, -1.5, 3.0, 2.0]);
         assert!(apply_art_mesh_blend_shape_delta(&mut positions, &[1.0], 1.0).is_none());
-    }
-
-    #[test]
-    fn parent_part_opacity_multiplies_art_mesh_opacity() {
-        assert_eq!(apply_parent_part_opacity(0.75, 0.5), 0.375);
     }
 }

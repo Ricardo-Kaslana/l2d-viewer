@@ -1,0 +1,205 @@
+[mocari] Read motion fade times from the file metadata
+
+Problem: `Motion3` resolves its fade times from a top-level `FadeInTime` /
+`FadeOutTime` pair, but `motion3.json` v3 declares both inside `Meta`. The
+top-level fields are therefore always absent for v3 files, so every motion falls
+back to the one-second default and plays with a fade the artist never authored:
+all 6335 motion files in a local 248-model corpus declare `Meta.FadeInTime` and
+`Meta.FadeOutTime` as `0.0`, an instant cut. On a model whose idle motions swap
+arm variants through a parameter (`ParamHandRREDisplay` 0.5 to 0.0), the
+unwanted one-second crossfade blends through the interval where both variants
+are hidden: the arm disappears for ~0.9 s and reappears when the fade ends, and
+a looping idle repeats it at every loop boundary. Interrupting a motion also
+lingered for a second instead of stopping at once, because `fade_out` came from
+the same fallback.
+Change:  parse `FadeInTime` / `FadeOutTime` from `Meta` (exposed through
+`MotionMeta::fade_in_time` / `fade_out_time`), keep the top-level pair as the
+fallback for older files, and keep the one-second default only for files that
+declare neither. Invalid or negative declarations stay ignored.
+Why here: the fade times are part of the parsed motion data and the player reads
+them from `Motion3`; the host only chooses which file to play.
+Tests:   tests/motion3.rs::motion_fades_are_read_from_the_metadata_the_artist_authors
+         (metadata values reach `Motion3` and a `MotionPlayer` starts at full
+         weight for a zero fade, the top-level fallback still resolves, and the
+         metadata wins when both layouts are present)
+Upstream: upstream-pr candidate; the metadata layout is what the Cubism SDK's
+          motion3 reader consumes
+Refs:    third_party/mocari/UPSTREAM.md (0009)
+
+diff --git a/src/json/motion3.rs b/src/json/motion3.rs
+index a9ab15d..c8a3399 100644
+--- a/src/json/motion3.rs
++++ b/src/json/motion3.rs
+@@ -49,19 +49,15 @@ impl Motion3 {
+             .into_iter()
+             .map(|curve| MotionCurve::from_raw(curve, are_beziers_restricted))
+             .collect::<Result<Vec<_>>>()?;
++        let fade_in_time = resolved_motion_fade_time(raw.meta.fade_in_time, raw.fade_in_time);
++        let fade_out_time = resolved_motion_fade_time(raw.meta.fade_out_time, raw.fade_out_time);
+ 
+         Ok(Self {
+             version: raw.version,
+             meta: raw.meta,
+             curves,
+-            fade_in_time: raw
+-                .fade_in_time
+-                .filter(|v| v.is_finite() && *v >= 0.0)
+-                .unwrap_or(1.0),
+-            fade_out_time: raw
+-                .fade_out_time
+-                .filter(|v| v.is_finite() && *v >= 0.0)
+-                .unwrap_or(1.0),
++            fade_in_time,
++            fade_out_time,
+             events,
+         })
+     }
+@@ -132,6 +128,12 @@ pub struct MotionMeta {
+     user_data_count: u32,
+     #[serde(rename = "TotalUserDataSize", default)]
+     total_user_data_size: u32,
++    /// Fade-in time in seconds, as `motion3.json` v3 declares it.
++    #[serde(rename = "FadeInTime", default)]
++    fade_in_time: Option<f32>,
++    /// Fade-out time in seconds, as `motion3.json` v3 declares it.
++    #[serde(rename = "FadeOutTime", default)]
++    fade_out_time: Option<f32>,
+ }
+ 
+ impl MotionMeta {
+@@ -179,6 +181,19 @@ impl MotionMeta {
+     pub fn total_user_data_size(&self) -> u32 {
+         self.total_user_data_size
+     }
++
++    /// Returns the fade-in time the file declares, if any.
++    ///
++    /// `motion3.json` v3 keeps these next to `Duration` and `Loop`; a motion
++    /// that declares none plays with [`Motion3::fade_in_time`]'s fallback.
++    pub fn fade_in_time(&self) -> Option<f32> {
++        self.fade_in_time
++    }
++
++    /// Returns the fade-out time the file declares, if any.
++    pub fn fade_out_time(&self) -> Option<f32> {
++        self.fade_out_time
++    }
+ }
+ 
+ #[derive(Debug, Clone, PartialEq)]
+@@ -282,6 +297,20 @@ pub fn easing_sine(value: f32) -> f32 {
+     0.5 - 0.5 * (value * std::f32::consts::PI).cos()
+ }
+ 
++/// Resolves the fade time a motion declares for one direction.
++///
++/// `motion3.json` v3 declares `Meta.FadeInTime` and `Meta.FadeOutTime`;
++/// older files wrote the same fields at the top level. Reading only the top
++/// level skipped every v3 file, so each motion fell back to the one-second
++/// default and played with a fade the artist never authored — most files
++/// declare `0.0`, an instant cut. Invalid values are ignored, and a file that
++/// declares neither keeps the historical Mocari default.
++fn resolved_motion_fade_time(meta: Option<f32>, top_level: Option<f32>) -> f32 {
++    meta.or(top_level)
++        .filter(|value| value.is_finite() && *value >= 0.0)
++        .unwrap_or(1.0)
++}
++
+ /// Calculates a motion-level fade-in weight.
+ pub fn motion_fade_in_weight(
+     user_time_seconds: f32,
+diff --git a/tests/motion3.rs b/tests/motion3.rs
+index 59c7e33..0915a16 100644
+--- a/tests/motion3.rs
++++ b/tests/motion3.rs
+@@ -4,6 +4,7 @@ use mocari::{
+     json::{
+         easing_sine, motion_fade_in_weight, motion_fade_out_weight, parameter_curve_fade_weight,
+     },
++    motion::MotionPlayer,
+ };
+ 
+ #[test]
+@@ -216,6 +217,82 @@ fn parameter_curve_fade_matches_framework_override_rules() {
+     );
+ }
+ 
++#[test]
++fn motion_fades_are_read_from_the_metadata_the_artist_authors() {
++    // `motion3.json` v3 stores the fade times in `Meta`. Every shipped motion
++    // declares `0.0`, an instant cut; reading only the top-level pair made
++    // every one of them fade from the previous pose over a second, which the
++    // viewer sees as limbs turning transparent while a motion change blends
++    // through a pose the artist never keyed.
++    let v3 = Motion3::from_json_str(
++        r#"{
++            "Version": 3,
++            "Meta": {
++                "Duration": 1.0,
++                "Fps": 30.0,
++                "Loop": true,
++                "FadeInTime": 0.0,
++                "FadeOutTime": 0.0
++            },
++            "Curves": []
++        }"#,
++    )
++    .unwrap();
++    assert_eq!(v3.meta().fade_in_time(), Some(0.0));
++    assert_eq!(v3.meta().fade_out_time(), Some(0.0));
++    assert_eq!(v3.fade_in_time(), 0.0);
++    assert_eq!(v3.fade_out_time(), 0.0);
++    let mut player = MotionPlayer::new(v3);
++    player.tick(1.0 / 60.0);
++    assert_eq!(player.fade_weight(), 1.0);
++
++    let meta = Motion3::from_json_str(
++        r#"{
++            "Version": 3,
++            "Meta": { "Duration": 1.0, "Fps": 30.0, "Loop": false, "FadeInTime": 0.5 },
++            "Curves": []
++        }"#,
++    )
++    .unwrap();
++    assert_eq!(meta.fade_in_time(), 0.5);
++    assert_eq!(meta.fade_out_time(), 1.0);
++
++    // Older files declare the same fields at the top level.
++    let top_level = Motion3::from_json_str(
++        r#"{
++            "Version": 3,
++            "FadeInTime": 0.25,
++            "FadeOutTime": 1.5,
++            "Meta": { "Duration": 1.0, "Fps": 30.0, "Loop": false },
++            "Curves": []
++        }"#,
++    )
++    .unwrap();
++    assert_eq!(top_level.meta().fade_in_time(), None);
++    assert_eq!(top_level.fade_in_time(), 0.25);
++    assert_eq!(top_level.fade_out_time(), 1.5);
++
++    // The metadata wins when a file carries both layouts.
++    let both = Motion3::from_json_str(
++        r#"{
++            "Version": 3,
++            "FadeInTime": 9.0,
++            "FadeOutTime": 9.0,
++            "Meta": {
++                "Duration": 1.0,
++                "Fps": 30.0,
++                "Loop": false,
++                "FadeInTime": 0.0,
++                "FadeOutTime": 0.0
++            },
++            "Curves": []
++        }"#,
++    )
++    .unwrap();
++    assert_eq!(both.fade_in_time(), 0.0);
++    assert_eq!(both.fade_out_time(), 0.0);
++}
++
+ #[test]
+ fn rejects_unsupported_motion3_version() {
+     let error = Motion3::from_json_str(

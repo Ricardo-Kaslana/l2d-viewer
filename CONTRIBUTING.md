@@ -18,21 +18,18 @@ Do not add assets whose redistribution rights you cannot prove. That includes
 commercial game rips, paid Live2D samples, and files copied from another
 viewer's repository.
 
-Use your own licensed model for manual testing:
+Use your own licensed model for manual testing. Configure the model folder
+once in a git-ignored config file:
 
 ```bash
-export L2D_TEST_MODEL=/path/to/model/model.model3.json
+cp test-models.example.json test-models.json   # set "directory"
+cargo test --workspace -- --ignored
 ```
 
-On PowerShell:
-
-```powershell
-$env:L2D_TEST_MODEL = "D:\models\model\model.model3.json"
-```
-
-`L2D_TEST_MODEL` must point to a `.model3.json`; the `.moc3` path is read from
-that file. The stress test additionally uses `L2D_STRESS_MODELS` (a
-platform-separated list of model3 paths). These variables are local-only and
+`L2D_TEST_MODEL` (a `.model3.json` path; the `.moc3` path is read from that
+file) and `L2D_STRESS_MODELS` (a `;`-separated list for the stress test) still
+work and override the file. See [`docs/MODELS.md`](docs/MODELS.md) for the
+config keys and the vendored-crate hand-off. These settings are local-only and
 must never be committed.
 
 ## Toolchain
@@ -41,7 +38,7 @@ The tested versions are pinned in the repository:
 
 - Rust `1.97.1` (`rust-toolchain.toml`)
 - Flutter `3.35.5` / Dart `3.9.2`
-- JDK 17 and Android NDK `r26d` for Android builds
+- JDK 17 and Android NDK `r27` (`27.0.12077973`) for Android builds
 - Visual Studio with the Desktop C++ workload for Windows builds
 
 ## Checks

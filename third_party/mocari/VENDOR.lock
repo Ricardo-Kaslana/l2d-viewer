@@ -1,0 +1,92 @@
+# Vendored Mocari manifest.
+#
+# Provenance and scope notes here are maintained by hand; the `sha256` lines
+# below are generated. Change the tree through the workflow in docs/VENDORING.md,
+# then regenerate this file so the change is reviewable.
+#
+# baseline-version  = "0.4.2"
+# baseline-source   = "crates.io"
+# upstream-git-sha1 = "7146a333ed4926feff8a2da62da5eed7fc84c51e"
+# crate-sha256      = "bbd5383908832a6d680f1c25d21055727cbd598d0b7b685ca767570b02535371"
+# patch-set         = "patches/series (stage 1, 10 patches)"
+# hashed-scope      = "src/, tests/, examples/, Cargo.toml, Cargo.lock"
+# excluded          = "README.md, LICENSE, UPSTREAM.md, VENDOR.lock, target/"
+
+sha256 067e61796ae0be4bd63c2c8c898164970093f887bb8ecc3e2ebc428704cb4452  Cargo.lock
+sha256 ba37ee2bd90d518d10b94717a0461c632df5d41ee12df27e50d3b153adeed166  Cargo.toml
+sha256 e7fae1907af79e4159fda8f1af9d7864a5f84cd6013a3d19c5a901d027ee510d  examples/show_model.rs
+sha256 45a1900248359c60c5c8d15dad76404e433741e1954c9abec2e28d18945247fe  src/animation.rs
+sha256 16531d02f21ac5b4ff8f2cffe6c36b938b33753535a957226b46bfc8632feb5f  src/assets.rs
+sha256 65a127f48037e5ae27599b25308bf4eae14b2a0f0e8a269515e853aa108450d2  src/core/art_mesh.rs
+sha256 119d1ad34f6d25920fc574f77f8bfdd312a822b43b64aad9cd6626c8405305f8  src/core/blend.rs
+sha256 28a1d1aa76c42b4d9173a1db8e67bd81f0ed1d47517cf95a6e62c33d863afcf3  src/core/deformers.rs
+sha256 7c196f07389b330cd0678f020e45b17b6406aaaea3f2c28d6661c9042116d6e3  src/core/ids.rs
+sha256 e53e898e14009ae08270249a51fa3683241d4fecc698a3acfe1d0ff515dbfa4b  src/core/interpolation.rs
+sha256 e44ecd96631d6cccd898be7ccda51a7dbdc425d50cf1460b51c5a6524f89944e  src/core/keyforms.rs
+sha256 3da2258b823eba088a0a02e04c8aed3a1a59f7012f43110bedc3252cbdc9d040  src/core/math.rs
+sha256 1f44ae2982ca0f364ba92cb5f634fc4af6b28f64804800791a3b396be20ba0a9  src/core/mod.rs
+sha256 91932c0967eab1642eafd6a12f5b65bac62a10b2c7c05a80296e8a4c50571022  src/core/parameters.rs
+sha256 259a711636a245ce9bce3a4dc64975a3adbd509968bfac3ab2d2b2ba94e8eec0  src/core/physics.rs
+sha256 ca98f5543e6598e255c8b70be29bace7b1aee3fd3980680724480e2342bb9c6e  src/core/update_order.rs
+sha256 0db7c5d4facae6b260336db9d871b8ca8cb15502ef4ba3d79a69acf492e4a65e  src/error.rs
+sha256 77ea21288da4b0356cd9d7a34fe73dc9dec700d4a343d864314a6abef6649292  src/expression.rs
+sha256 c97a8a7c4857b9437019bc0e2e885577097cf730c60871ecaaf7fb1dbef676b1  src/json/cdi3.rs
+sha256 c9421828d72909db50d5814cf50051517a6bac4371a160f872bed207c1597bdc  src/json/expression3.rs
+sha256 aacc227452630e540a001208860e84a55f12f2d70a8f5f28c354fdc7ff50a41d  src/json/mod.rs
+sha256 7017952a587660c43919c7b8aa749c09116efef23c87e35b60b73bb8b194e6f2  src/json/model3.rs
+sha256 d894cca67f95bc08bbaf11d97a936f20681e41142f439db45ae5af5e377c554f  src/json/motion3.rs
+sha256 d0babac9b63cf1f1fe5c6fac32a35bdedeb4fb8914e12e2f09c3fe8382ca354d  src/json/physics3.rs
+sha256 a22ab2d0d411831ca64b63fc4aeea29853911a77c9dc535830a6e492f64aecb1  src/json/pose3.rs
+sha256 efabd8d984e3a677449a48d5c8c487cf3b979b26d5f5e926e29448d7f1835083  src/lib.rs
+sha256 bbd965dd8ab5107fd101a28f030c2ea0bb11fc4096e83576cb97115bc8ff2bc9  src/moc3/art_meshes.rs
+sha256 81c95bb4dc75520d24a030a870a1c5265fadacb1eff1b124c95d0d8f28767e4b  src/moc3/blend_mode.rs
+sha256 4ea8d44a2f305427e1c0f3f5deeb43fc28af5d756cdfe12bb84895519ebae531  src/moc3/blend_shapes.rs
+sha256 6291dd30d117283195c137e279ca881be8ac73bdbd28a4cbf42c4c00c93629f3  src/moc3/canvas.rs
+sha256 13d923a978a4256b6103b89f29f2fa835d8db3b0958f7279137ba327058f9ea1  src/moc3/compose.rs
+sha256 14835c822dd473a87c00b8e0c0fd65d77483c23a4458f68995c87f1aabd5b770  src/moc3/counts.rs
+sha256 a8e931cf282b92ea157a49ad77bc317d692bd594c33f8bdfc60f8d659d7646a7  src/moc3/deformers.rs
+sha256 93a5377965057d5aac3b252a3275f2efb32dcbf4c8b6b8f20aa2c4f4c33c4c07  src/moc3/draw_order_groups.rs
+sha256 fcb5b144214e498b9fe17d10686b351033b132bca4f068803cda6ff77296ce95  src/moc3/drawable.rs
+sha256 09681c80bda2d11b1a76fb4c1cd35edc2fdc5fe8f1e1c2ba29828870cf29c9e0  src/moc3/glues.rs
+sha256 2a2ccb7913a70ec02e218990a8302cf71a09ed90b604d60add641d0ece90f86b  src/moc3/header.rs
+sha256 5593e16078e82783e78a324e1c3d7bb4127f53bd7ea1b49b2c83bd69330f549f  src/moc3/ids.rs
+sha256 671f64790dbe8b64bf74524c35b72c47aa82350f23422c7792bac8bccf25968a  src/moc3/keyform_bindings.rs
+sha256 e358a15b3b0e0952fef766ca97c24c4b42522cd4bef83536fc5e86fba5f1b5d3  src/moc3/keyforms.rs
+sha256 1aa1b27369e7c2fecf8ea3ec8fc45006beab46b80a0ee4c52592be7e7e27f3f7  src/moc3/mesh_build.rs
+sha256 78176895b5ac2cb698ca3e5c76baad9874bdcd8bbe9ff171b70bbdeb07958dd1  src/moc3/mod.rs
+sha256 29bf520b2afde29488bf51514f7bc55a8e4e22366301d5d2e696e34c7b3e8956  src/moc3/offscreen.rs
+sha256 d18f174516c1169684409e9488d5dac564fe5b3932a926d9168dd70765e0d592  src/moc3/offsets.rs
+sha256 c2a75439ec0a67fdfb23b2ea81784fcabf0d0e35f18e229fd209429fd1f72769  src/moc3/parse.rs
+sha256 e424f1f5c534e695049b40204a5a262e93ea9dcf795e0eca83ba113e90709a7e  src/moc3/parts.rs
+sha256 adaeda4ec498f604ebdb3ca67b4646db76d98975676d6c9514817a2c600e02e5  src/motion.rs
+sha256 afa50e55d2aa6556bc80fcdfce558624ef335b92e08dd511b5a13f06dd804375  src/render/common/clipping.rs
+sha256 ec608cdb909fbfe3b6c012098370156373e77bbe25d879ef5dcae283ddba3fe7  src/render/common/mod.rs
+sha256 154c3bcecde7855343384176e0505de754ebbceb613b451cd4e14a5a5564d322  src/render/common/vertex.rs
+sha256 2fa0a2050536f70bb36785a47a3f19165856fef5a03265ff3375a2cb4bfafbe3  src/render/mod.rs
+sha256 74552b8b4ec02b77525931a7dd3d504de6107b1fa74793f9767fa73e3135e8aa  src/render/shaders/composite.wgsl
+sha256 865128e7fa18a8f9f2186af496413e7e833c9679c3d9c3f97bde131865b62b8a  src/render/shaders/live2d.wgsl
+sha256 652f3f5e3c002b8cda95c4755e822835762db566e296fa647d20297a712fedbf  src/render/shaders/live2d_masked.wgsl
+sha256 28f68603b585c19567dba04121d07d541f2e5efe53748761ccca364402e5476a  src/render/shaders/mask.wgsl
+sha256 81aafac15ecbe856e297311c9cf089a24c924d11b0aeab80ff2e42da3064b40c  src/render/wgpu/buffers.rs
+sha256 c387df6d8430a19bd725133a0be73d3ba6fef8d0dc9a27e4e5c67ab811dc9b97  src/render/wgpu/clipping.rs
+sha256 22d67648b84966b6739cb7b3b8e2ef98541cbfa9dcd6ca2c662b9b6e5b79640a  src/render/wgpu/composite.rs
+sha256 e93454198ee831cbaf7c589708e04f7bdce9b416c017352cda3af62a95d168e0  src/render/wgpu/draw.rs
+sha256 1d4499a8f6331cae3902693e7b534badfc487ce23820e07138d8c220db17fce1  src/render/wgpu/mod.rs
+sha256 66d979381515ce34eecec3e8530ffaca15b77e578e44107da3c1322135c0d154  src/render/wgpu/model.rs
+sha256 54fca4a711cbbd3b525a564b497ad5c28e24150f0e123c65cec27e3aba184722  src/render/wgpu/pipeline.rs
+sha256 b5c9e781a45b1a05f71185e1785f7434f7ecd4252fb8c22134f693bbf97f4db1  src/render/wgpu/texture.rs
+sha256 652eea9848e0c4a1682296be5ad1ae60ab9db3f121b911f32a84a65d8391410c  src/runtime.rs
+sha256 0b9db85cb9209b17e69a6100cff1758a59841dc9c37876d9808d3afe6620a597  src/test_support.rs
+sha256 66ae676c1efce283b85a7b7f104937e06059da0bf43ef66b24bdaea364988a67  tests/core.rs
+sha256 88be7701d4acd8a3ac422c3b2d0ebc9d3bf290334722891cdaa33239a5a5e976  tests/core_deformers.rs
+sha256 0e0b01c59e9220045c75c573b1a44ed7fa88d929b1a8d0a9ffc74d7202231247  tests/core_interpolation.rs
+sha256 aa9c8dc381c325300b26dce460c239e37e3f9abafd9c86c45228f052238c3804  tests/errors.rs
+sha256 a9d100cf72db93e2d0bde4613837cbf5f32673e138c565261fe515f1d15e3b8f  tests/json.rs
+sha256 57bc7e38c367bf9843fcf6c985f08653bea22927041c4f428893aefe871050c8  tests/moc3_art_meshes.rs
+sha256 d04c9cd9baefaf6d9a9356cfe550a66e2822424197c673e21e1723be885099c0  tests/moc3_parsing.rs
+sha256 401e8d289e09da48c9ece074925f5b9b98867e21036814e824c89e6e3a93c735  tests/motion3.rs
+sha256 e512e796dada86a590cc8534959b99ea790a8dacd43d661322ba7c661670f5ee  tests/physics3.rs
+sha256 c293e1bae538cf0c6fa765ad932d0f33a7353df608ce7fc93cbb57b4648cf853  tests/physics_math.rs
+sha256 c895bacddd1254a61d110f3db652a772b77c284dc172b7b1be37fc9793180d92  tests/render_common.rs
+sha256 46e94b45d2c6863e7595bacef4868e97d33040277e8d5c328b2addb583b175af  tests/runtime.rs
+sha256 7ad22d5c2872fa76ad48acd706a4f3612950f56d4ae6d1e57834951704f87aba  tests/wgpu_renderer.rs

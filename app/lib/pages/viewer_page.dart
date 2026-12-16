@@ -8,8 +8,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bridge/immersive_channel.dart';
 import '../bridge/texture_android_channel.dart';
-import '../features/viewer/motion_panel.dart';
 import '../data/settings_repo.dart';
+import '../features/viewer/expression_import_flow.dart';
+import '../features/viewer/expression_panel.dart';
+import '../features/viewer/motion_import_flow.dart';
+import '../features/viewer/motion_panel.dart';
+import '../features/viewer/parameter_panel.dart';
 import '../providers/model_provider.dart';
 import '../providers/renderer_provider.dart';
 import '../util/log.dart';
@@ -26,6 +30,45 @@ bool debugForceFullscreenAvailable = false;
 
 bool get _fullscreenAvailable =>
     debugForceFullscreenAvailable || Platform.isWindows;
+
+/// Keyboard shortcuts listed in the viewer's help dialog. Keep this list
+/// in sync with `_ViewerPageState._withKeyboardShortcuts`.
+const List<(String, String)> _viewerShortcutHelp = [
+  ('R', 'Reset zoom and pan'),
+  ('+ / =', 'Zoom in'),
+  ('-', 'Zoom out'),
+  ('Arrow keys', 'Pan (hold Shift for larger steps)'),
+  ('T', 'Tap gesture'),
+  ('1-9', 'Trigger motion group 1-9'),
+  ('Shift+1-9', 'Trigger expression 1-9'),
+  ('F', 'Toggle the FPS overlay'),
+  ('H', 'Hide / restore the UI (fullscreen)'),
+  ('F11', 'Toggle fullscreen'),
+  ('Esc', 'Restore the UI, then leave fullscreen'),
+  ('F1', 'Show this shortcut list'),
+];
+
+/// Digit and numpad keys that select motion groups 1-9.
+const List<LogicalKeyboardKey> _motionKeys = [
+  LogicalKeyboardKey.digit1,
+  LogicalKeyboardKey.digit2,
+  LogicalKeyboardKey.digit3,
+  LogicalKeyboardKey.digit4,
+  LogicalKeyboardKey.digit5,
+  LogicalKeyboardKey.digit6,
+  LogicalKeyboardKey.digit7,
+  LogicalKeyboardKey.digit8,
+  LogicalKeyboardKey.digit9,
+  LogicalKeyboardKey.numpad1,
+  LogicalKeyboardKey.numpad2,
+  LogicalKeyboardKey.numpad3,
+  LogicalKeyboardKey.numpad4,
+  LogicalKeyboardKey.numpad5,
+  LogicalKeyboardKey.numpad6,
+  LogicalKeyboardKey.numpad7,
+  LogicalKeyboardKey.numpad8,
+  LogicalKeyboardKey.numpad9,
+];
 
 /// Model viewer page.
 ///
@@ -60,11 +103,15 @@ bool get _fullscreenAvailable =>
 ///     `Texture(textureId: textureId)`.
 ///   * On dispose the frame loop is stopped and the texture unregistered.
 class ViewerPage extends ConsumerStatefulWidget {
-  const ViewerPage({super.key, this.embedded = false});
+  const ViewerPage({super.key, this.embedded = false, this.onNoUiChanged});
 
   /// When `true`, the page omits the AppBar and inner Scaffold padding
   /// so it can sit flush inside the wide Windows shell's right pane.
   final bool embedded;
+
+  /// Notifies the hosting desktop shell when fullscreen no-UI mode is
+  /// entered or left, so the shell can hide its navigation rail too.
+  final ValueChanged<bool>? onNoUiChanged;
 
   @override
   ConsumerState<ViewerPage> createState() => _ViewerPageState();
@@ -85,6 +132,24 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
   /// Whether the overlay control panel is visible (fullscreen mode only).
   bool _panelVisible = false;
   Timer? _panelHideTimer;
+
+  /// Fullscreen no-UI mode: every overlay (panel, badges, shell header,
+  /// navigation rail, cursor) is hidden until Esc or a tap restores it.
+  bool _noUi = false;
+
+  /// True while the motion picker/import flow is active; shows a spinner in
+  /// the motion panel header and prevents duplicate pickers.
+  bool _isImportingMotions = false;
+
+  /// True while the expression picker/import flow is active; shows a spinner
+  /// in the expression panel header and prevents duplicate pickers.
+  bool _isImportingExpressions = false;
+
+  /// Keeps keyboard shortcuts alive while no-UI mode has removed the
+  /// button that was previously focused.
+  final FocusNode _shortcutFocusNode = FocusNode(
+    debugLabel: 'viewer-shortcuts',
+  );
 
   /// Show the controls (if hidden) and re-arm the auto-hide timer.
   void _scheduleHideControls() {
@@ -111,10 +176,12 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
 
   void _toggleFullscreen() {
     if (!_fullscreenAvailable) return;
-    setState(() => _isFullscreen = !_isFullscreen);
-    if (_isFullscreen) {
+    final entering = !_isFullscreen;
+    setState(() => _isFullscreen = entering);
+    if (entering) {
       _immersive?.enable().catchError((Object _) {});
     } else {
+      _setNoUi(false);
       _immersive?.disable().catchError((Object _) {});
     }
   }
@@ -122,10 +189,34 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
   void _exitFullscreen() {
     if (!_isFullscreen) return;
     setState(() => _isFullscreen = false);
+    _setNoUi(false);
     _immersive?.disable().catchError((Object _) {});
   }
 
+  /// Enter or leave the fullscreen no-UI mode.
+  ///
+  /// No-UI is scoped to fullscreen: leaving fullscreen always clears it,
+  /// so a stale value cannot hide the desktop shell after a resize.
+  void _setNoUi(bool enabled) {
+    if (enabled && !_isFullscreen) return;
+    if (_noUi == enabled) return;
+    _panelHideTimer?.cancel();
+    setState(() {
+      _noUi = enabled;
+      if (enabled) _panelVisible = false;
+    });
+    widget.onNoUiChanged?.call(enabled);
+    if (enabled) {
+      // The panel button that triggered this mode is gone. Move focus
+      // back to the shortcut handler so Esc can always restore the UI.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _shortcutFocusNode.requestFocus();
+      });
+    }
+  }
+
   void _showOverlayPanel() {
+    if (_noUi) return;
     _panelHideTimer?.cancel();
     if (!_panelVisible && mounted) {
       setState(() => _panelVisible = true);
@@ -160,6 +251,7 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
   void dispose() {
     _hideControlsTimer?.cancel();
     _panelHideTimer?.cancel();
+    _shortcutFocusNode.dispose();
     WidgetsBinding.instance.removeObserver(this);
     if (Platform.isAndroid || (_fullscreenAvailable && _isFullscreen)) {
       _immersive?.disable().catchError((Object _) {});
@@ -170,16 +262,38 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!Platform.isAndroid) return;
     final notifier = ref.read(rendererProvider.notifier);
     switch (state) {
       case AppLifecycleState.paused:
       case AppLifecycleState.inactive:
-        notifier.detachAndroidSurface();
+        // Losing focus (or backgrounding) must not leave the eyes aimed at a
+        // stale pointer position; on Android the surface also goes away.
+        unawaited(notifier.clearLookAt());
+        if (Platform.isAndroid) notifier.detachAndroidSurface();
       case AppLifecycleState.resumed:
-        notifier.reattachAndroidSurface();
+        if (Platform.isAndroid) notifier.reattachAndroidSurface();
       default:
         break;
+    }
+  }
+
+  Future<void> _importMotions() async {
+    if (_isImportingMotions) return;
+    setState(() => _isImportingMotions = true);
+    try {
+      await runMotionImportFlow(context: context, ref: ref);
+    } finally {
+      if (mounted) setState(() => _isImportingMotions = false);
+    }
+  }
+
+  Future<void> _importExpressions() async {
+    if (_isImportingExpressions) return;
+    setState(() => _isImportingExpressions = true);
+    try {
+      await runExpressionImportFlow(context: context, ref: ref);
+    } finally {
+      if (mounted) setState(() => _isImportingExpressions = false);
     }
   }
 
@@ -230,6 +344,7 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
     final renderer = ref.watch(rendererProvider);
     final model = ref.watch(modelProvider);
     final theme = Theme.of(context);
+    final hideChrome = _isFullscreen && _noUi;
     final body = LayoutBuilder(
       builder: (context, constraints) {
         switch (AdaptiveLayout.modeFor(constraints)) {
@@ -245,7 +360,7 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
       return _withKeyboardShortcuts(
         Column(
           children: [
-            if (_fullscreenAvailable)
+            if (_fullscreenAvailable && !hideChrome)
               SizedBox(
                 height: 40,
                 child: Row(
@@ -255,6 +370,22 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
                       icon: const Icon(Icons.refresh, size: 20),
                       tooltip: 'Reload model',
                       onPressed: () => _initializeAndLoad(),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    if (_isFullscreen)
+                      IconButton(
+                        icon: const Icon(
+                          Icons.visibility_off_outlined,
+                          size: 20,
+                        ),
+                        tooltip: 'Hide UI (Esc to restore)',
+                        onPressed: () => _setNoUi(true),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    IconButton(
+                      icon: const Icon(Icons.keyboard_outlined, size: 20),
+                      tooltip: 'Keyboard shortcuts (F1)',
+                      onPressed: _showShortcutHelp,
                       visualDensity: VisualDensity.compact,
                     ),
                     IconButton(
@@ -278,55 +409,117 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
       );
     }
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Viewer'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Reload model',
-            onPressed: () => _initializeAndLoad(),
-          ),
-          if (_fullscreenAvailable)
-            IconButton(
-              icon: Icon(
-                _isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-              ),
-              tooltip: _isFullscreen ? 'Exit fullscreen' : 'Fullscreen',
-              onPressed: _toggleFullscreen,
+      appBar: hideChrome
+          ? null
+          : AppBar(
+              title: const Text('Viewer'),
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.refresh),
+                  tooltip: 'Reload model',
+                  onPressed: () => _initializeAndLoad(),
+                ),
+                if (_fullscreenAvailable)
+                  IconButton(
+                    icon: Icon(
+                      _isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                    ),
+                    tooltip: _isFullscreen ? 'Exit fullscreen' : 'Fullscreen',
+                    onPressed: _toggleFullscreen,
+                  ),
+                if (_isFullscreen)
+                  IconButton(
+                    icon: const Icon(Icons.visibility_off_outlined),
+                    tooltip: 'Hide UI (Esc to restore)',
+                    onPressed: () => _setNoUi(true),
+                  ),
+                IconButton(
+                  icon: const Icon(Icons.keyboard_outlined),
+                  tooltip: 'Keyboard shortcuts (F1)',
+                  onPressed: _showShortcutHelp,
+                ),
+              ],
             ),
-        ],
-      ),
       body: _withKeyboardShortcuts(body),
     );
   }
 
   Widget _withKeyboardShortcuts(Widget child) {
     return Focus(
+      focusNode: _shortcutFocusNode,
       autofocus: true,
       onKeyEvent: (node, event) {
         if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
           return KeyEventResult.ignored;
         }
+        final repeated = event is KeyRepeatEvent;
+        final renderer = ref.read(rendererProvider);
         final notifier = ref.read(rendererProvider.notifier);
-        switch (event.logicalKey) {
+        final key = event.logicalKey;
+
+        // Digit and numpad keys trigger motion groups directly; Shift selects
+        // an expression instead. Repeat events are swallowed so holding a
+        // digit cannot retrigger it.
+        final motionIndex = _motionKeys.indexOf(key);
+        if (motionIndex >= 0) {
+          if (!repeated) {
+            if (HardwareKeyboard.instance.isShiftPressed) {
+              _triggerExpressionByIndex(motionIndex % 9);
+            } else {
+              _triggerMotionByIndex(motionIndex % 9);
+            }
+          }
+          return KeyEventResult.handled;
+        }
+
+        switch (key) {
           case LogicalKeyboardKey.keyR:
-            notifier.resetGesture();
+            if (!repeated && renderer.isModelLoaded) {
+              notifier.resetGesture();
+            }
             return KeyEventResult.handled;
           case LogicalKeyboardKey.equal:
           case LogicalKeyboardKey.numpadAdd:
-            notifier.zoom(1.1);
+            if (renderer.isModelLoaded) notifier.zoom(1.1);
             return KeyEventResult.handled;
           case LogicalKeyboardKey.minus:
           case LogicalKeyboardKey.numpadSubtract:
-            notifier.zoom(0.9);
+            if (renderer.isModelLoaded) notifier.zoom(0.9);
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.arrowLeft:
+            _panByKeyboard(-1, 0);
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.arrowRight:
+            _panByKeyboard(1, 0);
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.arrowUp:
+            _panByKeyboard(0, -1);
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.arrowDown:
+            _panByKeyboard(0, 1);
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.keyT:
+            if (!repeated && renderer.isModelLoaded) notifier.tap();
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.keyF:
+            if (!repeated) _toggleFpsOverlay();
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.keyH:
+            if (!repeated && _isFullscreen) _setNoUi(!_noUi);
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.f1:
+            if (!repeated) _showShortcutHelp();
             return KeyEventResult.handled;
           case LogicalKeyboardKey.f11:
-            if (_fullscreenAvailable) {
-              _toggleFullscreen();
+            if (!_fullscreenAvailable) return KeyEventResult.ignored;
+            if (!repeated) _toggleFullscreen();
+            return KeyEventResult.handled;
+          case LogicalKeyboardKey.escape:
+            if (repeated) return KeyEventResult.handled;
+            if (_noUi) {
+              _setNoUi(false);
               return KeyEventResult.handled;
             }
-            return KeyEventResult.ignored;
-          case LogicalKeyboardKey.escape:
             if (_isFullscreen) {
               _exitFullscreen();
               return KeyEventResult.handled;
@@ -389,6 +582,11 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
     ModelState model,
     ThemeData theme,
   ) {
+    if (_noUi) {
+      // Nothing but the model: no hot zone, panel, badges, error banner,
+      // or mouse cursor. Esc or a tap on the surface restores the UI.
+      return _noUiView(renderer);
+    }
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -433,17 +631,18 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
                     duration: const Duration(milliseconds: 250),
                     child: Material(
                       elevation: 8,
-                      color: Colors.black87,
+                      // Match the wide layout's sidebar and the rest of the
+                      // app instead of a black overlay: this panel is an
+                      // app surface, not a scrim over the render area.
+                      color: theme.colorScheme.surfaceContainerLow,
+                      surfaceTintColor: Colors.transparent,
                       child: SafeArea(
                         child: _controlColumn(
                           context: context,
                           renderer: renderer,
-                          theme: theme.copyWith(
-                            colorScheme: theme.colorScheme.copyWith(
-                              surfaceContainerLow: Colors.black87,
-                            ),
-                          ),
+                          theme: theme,
                           scrollable: true,
+                          onHideUi: () => _setNoUi(true),
                         ),
                       ),
                     ),
@@ -469,6 +668,12 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
     ModelState model,
     ThemeData theme,
   ) {
+    if (_isFullscreen && _noUi) {
+      // A Windows window can be narrow enough to use this layout while
+      // still entering borderless fullscreen. Honor no-UI here too so
+      // the floating bar and badges cannot reappear.
+      return _noUiView(renderer);
+    }
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -559,8 +764,9 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
         ),
       ),
       padding: EdgeInsets.fromLTRB(8, 36, 8, 10 + bottomPad),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      child: Wrap(
+        alignment: WrapAlignment.spaceEvenly,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           _controlButton(
             icon: Icons.restart_alt,
@@ -586,9 +792,15 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
             icon: Icons.play_circle_outline,
             label: 'Motions',
             badge: groups.isNotEmpty ? groups.length : null,
-            onPressed: groups.isNotEmpty
-                ? () => press(() => _showMotionSheet(groups, notifier))
+            onPressed: hasModel ? () => press(_showMotionSheet) : null,
+          ),
+          _controlButton(
+            icon: Icons.sentiment_satisfied_alt,
+            label: 'Faces',
+            badge: renderer.expressions.isNotEmpty
+                ? renderer.expressions.length
                 : null,
+            onPressed: hasModel ? () => press(_showExpressionSheet) : null,
           ),
         ],
       ),
@@ -621,7 +833,7 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
   }) {
     final enabled = onPressed != null;
     return SizedBox(
-      width: 64,
+      width: 56,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -694,8 +906,51 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
   }
 
   /// Motion picker as a Material bottom sheet (Android-native pattern).
-  void _showMotionSheet(List<String> groups, RendererNotifier notifier) {
-    _showMotionBottomSheet(context, groups, notifier);
+  void _showMotionSheet() {
+    _showControlSheet(context, ref);
+  }
+
+  /// Parameter panel sheet, opened directly on the Parameters tab.
+  void _showParameterSheet() {
+    _showControlSheet(context, ref, initialTab: 2);
+  }
+
+  /// Expression picker sheet, opened directly on the Expressions tab.
+  void _showExpressionSheet() {
+    _showControlSheet(context, ref, initialTab: 1);
+  }
+
+  /// Bare render surface for fullscreen no-UI mode.
+  ///
+  /// Deliberately skips the model-name/FPS badges and the placeholder
+  /// grid so no Flutter chrome is drawn over the model. A tap restores
+  /// the UI; scroll-to-zoom still works.
+  Widget _noUiView(RendererState renderer) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.none,
+      child: _noUiRenderArea(renderer),
+    );
+  }
+
+  Widget _noUiRenderArea(RendererState renderer) {
+    final textureId = renderer.textureId;
+    if (textureId == null || textureId < 0) {
+      return const ColoredBox(color: Colors.black);
+    }
+    final notifier = ref.read(rendererProvider.notifier);
+    return Listener(
+      onPointerSignal: (event) {
+        if (event is PointerScrollEvent) {
+          final factor = event.scrollDelta.dy < 0 ? 1.1 : 0.9;
+          notifier.zoom(factor);
+        }
+      },
+      child: _LiveRenderSurface(
+        textureId: textureId,
+        notifier: notifier,
+        onTap: () => _setNoUi(false),
+      ),
+    );
   }
 
   Widget _renderArea(
@@ -833,12 +1088,99 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
     }
   }
 
-  /// Column with motions + gesture controls (wide layout only).
+  void _triggerMotionByIndex(int index) {
+    final renderer = ref.read(rendererProvider);
+    if (!renderer.isModelLoaded) return;
+    final groups = renderer.motionGroups;
+    if (index < 0 || index >= groups.length) return;
+    ref.read(rendererProvider.notifier).triggerMotion(groups[index]);
+  }
+
+  /// Shift+digit: start the model's expression at [index].
+  void _triggerExpressionByIndex(int index) {
+    final renderer = ref.read(rendererProvider);
+    if (!renderer.isModelLoaded) return;
+    final expressions = renderer.expressions;
+    if (index < 0 || index >= expressions.length) return;
+    ref.read(rendererProvider.notifier).playExpression(expressions[index]);
+  }
+
+  void _panByKeyboard(double dx, double dy) {
+    if (!ref.read(rendererProvider).isModelLoaded) return;
+    final step = HardwareKeyboard.instance.isShiftPressed ? 120.0 : 30.0;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    ref.read(rendererProvider.notifier).panBy(dx * step, dy * step, dpr);
+  }
+
+  void _toggleFpsOverlay() {
+    final settings = ref.read(settingsRepoProvider).valueOrNull;
+    if (settings == null) return;
+    setState(() => settings.showFps = !settings.showFps);
+    settings.save().catchError((Object e) {
+      debugLog('[viewer] FPS overlay save failed: $e');
+    });
+  }
+
+  Future<void> _showShortcutHelp() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return AlertDialog(
+          title: const Text('Keyboard shortcuts'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final (keys, description) in _viewerShortcutHelp)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 110,
+                            child: Text(
+                              keys,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              description,
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Column with the motion and expression lists plus gesture controls
+  /// (wide layout only).
   ///
-  /// The column fills the full left-pane height. The [MotionPanel]
-  /// self-manages its own header (with collapse chevron) and bounded
-  /// height; gestures sit anchored at the bottom of the column without
-  /// scrolling the page. The narrow (Android portrait) layout does not
+  /// The column fills the full left-pane height. [MotionPanel] and
+  /// [ExpressionPanel] share one scrollable area above the gestures: each
+  /// list self-manages its header (with a collapse chevron), rows play
+  /// directly on tap, and gestures stay anchored at the bottom without
+  /// scrolling the sidebar. The narrow (Android portrait) layout does not
   /// use this — it overlays a compact floating bar and opens motions in
   /// a bottom sheet instead.
   Widget _controlColumn({
@@ -846,15 +1188,58 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
     required RendererState renderer,
     required ThemeData theme,
     required bool scrollable,
+    VoidCallback? onHideUi,
   }) {
     final notifier = ref.read(rendererProvider.notifier);
     final hasModel = renderer.isModelLoaded;
 
     final motionList = MotionPanel(
       groups: renderer.motionGroups,
+      importedGroups: renderer.importedMotionGroups.toSet(),
       onTap: notifier.triggerMotion,
-      scrollable: scrollable,
-      expand: scrollable,
+      onImport: hasModel ? _importMotions : null,
+      isImporting: _isImportingMotions,
+      onRename: (name) => renameImportedMotionGroup(
+        context: context,
+        ref: ref,
+        currentName: name,
+      ),
+      onDelete: (name) => deleteImportedMotionGroup(
+        context: context,
+        ref: ref,
+        currentName: name,
+      ),
+      scrollable: false,
+    );
+
+    final expressionList = ExpressionPanel(
+      expressions: renderer.expressions,
+      active: renderer.activeExpression,
+      importedExpressions: renderer.importedExpressions.toSet(),
+      onSelect: notifier.playExpression,
+      onClear: notifier.clearExpressions,
+      onImport: hasModel ? _importExpressions : null,
+      isImporting: _isImportingExpressions,
+      emptyMessage: hasModel
+          ? 'This model has no expressions.'
+          : 'Load a model to see its expressions.',
+      onRename: (name) => renameImportedExpression(
+        context: context,
+        ref: ref,
+        currentName: name,
+      ),
+      onDelete: (name) => deleteImportedExpression(
+        context: context,
+        ref: ref,
+        currentName: name,
+      ),
+      scrollable: false,
+    );
+
+    final lists = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [motionList, expressionList],
     );
 
     final gestures = Column(
@@ -909,6 +1294,23 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
                   ),
                 ],
               ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: hasModel ? _showParameterSheet : null,
+                icon: const Icon(Icons.tune),
+                label: const Text('Parameters'),
+              ),
+              if (onHideUi != null) ...[
+                const SizedBox(height: 12),
+                Tooltip(
+                  message: 'Esc or click the model to restore the UI',
+                  child: OutlinedButton.icon(
+                    onPressed: onHideUi,
+                    icon: const Icon(Icons.visibility_off_outlined),
+                    label: const Text('Hide UI'),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -922,13 +1324,18 @@ class _ViewerPageState extends ConsumerState<ViewerPage>
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(child: motionList),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      physics: const ClampingScrollPhysics(),
+                      child: lists,
+                    ),
+                  ),
                   gestures,
                 ],
               )
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [motionList, const Spacer(), gestures],
+                children: [lists, const Spacer(), gestures],
               ),
       ),
     );
@@ -1168,9 +1575,16 @@ class _LandscapeImmersiveViewerState
             icon: Icons.play_circle_outline,
             tooltip: 'Motions',
             badge: groups.isNotEmpty ? groups.length : null,
-            onPressed: groups.isNotEmpty
-                ? () => press(() => _showMotionSheet(groups, notifier))
+            onPressed: hasModel ? () => press(_showMotionSheet) : null,
+          ),
+          _sideButton(
+            context: context,
+            icon: Icons.sentiment_satisfied_alt,
+            tooltip: 'Expressions',
+            badge: renderer.expressions.isNotEmpty
+                ? renderer.expressions.length
                 : null,
+            onPressed: hasModel ? () => press(_showExpressionSheet) : null,
           ),
         ],
       ),
@@ -1266,58 +1680,227 @@ class _LandscapeImmersiveViewerState
     );
   }
 
-  void _showMotionSheet(List<String> groups, RendererNotifier notifier) {
-    _showMotionBottomSheet(context, groups, notifier);
+  void _showMotionSheet() {
+    _showControlSheet(context, ref);
+  }
+
+  /// Expression picker sheet, opened directly on the Expressions tab.
+  void _showExpressionSheet() {
+    _showControlSheet(context, ref, initialTab: 1);
   }
 }
 
-/// Motion picker bottom sheet shared by the portrait viewer and the
-/// landscape immersive viewer (identical content, different hosts).
-void _showMotionBottomSheet(
+/// Control sheet shared by the portrait viewer, the landscape immersive
+/// viewer, and the desktop overlay panel: the motion picker, the model's
+/// expressions, and the manual parameter panel behind one entry point.
+///
+/// The sheet rebuilds from [rendererProvider] instead of taking a state
+/// snapshot, so the parameter list appears once the fetch kicked off below
+/// completes, and model-wide repeat selections update in place.
+void _showControlSheet(
   BuildContext context,
-  List<String> groups,
-  RendererNotifier notifier,
-) {
+  WidgetRef ref, {
+  int initialTab = 0,
+}) {
+  // The parameter snapshot is a deliberate, occasional read (the runtime
+  // re-evaluates parameters every frame; binding to that would flood the
+  // bridge), so refresh it whenever the sheet opens.
+  unawaited(ref.read(rendererProvider.notifier).loadParameters());
   showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheetContext) {
-      return ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.6,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Text(
-                'Motions (${groups.length})',
-                style: Theme.of(sheetContext).textTheme.titleMedium,
-              ),
-            ),
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      return DefaultTabController(
+        length: 3,
+        initialIndex: initialTab,
+        child: Padding(
+          // Keep the sheet above the soft keyboard while the filter field is
+          // focused on Android.
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+          ),
+          child: SizedBox(
+            height: MediaQuery.sizeOf(sheetContext).height * 0.7,
+            child: SafeArea(
+              top: false,
+              child: Column(
                 children: [
-                  for (final g in groups)
-                    ListTile(
-                      leading: const Icon(Icons.play_circle_outline),
-                      title: Text(g),
-                      dense: true,
-                      onTap: () {
-                        notifier.triggerMotion(g);
-                        Navigator.of(sheetContext).pop();
+                  const TabBar(
+                    tabs: [
+                      Tab(text: 'Motions'),
+                      Tab(text: 'Expressions'),
+                      Tab(text: 'Parameters'),
+                    ],
+                  ),
+                  Expanded(
+                    child: Consumer(
+                      builder: (tabContext, tabRef, _) {
+                        final current = tabRef.watch(rendererProvider);
+                        return TabBarView(
+                          children: [
+                            MotionPanel(
+                              groups: current.motionGroups,
+                              importedGroups: current.importedMotionGroups
+                                  .toSet(),
+                              scrollable: true,
+                              expand: true,
+                              maxHeight:
+                                  MediaQuery.sizeOf(sheetContext).height * 0.5,
+                              onTap: (group) {
+                                tabRef
+                                    .read(rendererProvider.notifier)
+                                    .triggerMotion(group);
+                                Navigator.of(sheetContext).pop();
+                              },
+                              // These flows outlive the sheet: each one awaits a
+                              // file picker or dialog before it reads a
+                              // provider. Passing the sheet's `tabRef` would
+                              // make that read throw
+                              // "Cannot use ref after the widget was disposed"
+                              // once the pop above unmounts the Consumer, so
+                              // they use the page-level `ref` instead — the
+                              // same ref the wide layout uses for its inline
+                              // motion panel.
+                              onImport: () {
+                                Navigator.of(sheetContext).pop();
+                                // The sheet route can outlive the viewer page
+                                // (wide shell resized to narrow); the flows
+                                // read the page's provider scope.
+                                if (!context.mounted) return;
+                                unawaited(
+                                  runMotionImportFlow(
+                                    context: context,
+                                    ref: ref,
+                                  ),
+                                );
+                              },
+                              onRename: (name) {
+                                Navigator.of(sheetContext).pop();
+                                if (!context.mounted) return;
+                                unawaited(
+                                  renameImportedMotionGroup(
+                                    context: context,
+                                    ref: ref,
+                                    currentName: name,
+                                  ),
+                                );
+                              },
+                              onDelete: (name) {
+                                Navigator.of(sheetContext).pop();
+                                if (!context.mounted) return;
+                                unawaited(
+                                  deleteImportedMotionGroup(
+                                    context: context,
+                                    ref: ref,
+                                    currentName: name,
+                                  ),
+                                );
+                              },
+                            ),
+                            ExpressionPanel(
+                              expressions: current.expressions,
+                              active: current.activeExpression,
+                              importedExpressions: current.importedExpressions
+                                  .toSet(),
+                              scrollable: true,
+                              expand: true,
+                              emptyMessage: current.isModelLoaded
+                                  ? 'This model has no expressions.'
+                                  : 'Load a model to see its expressions.',
+                              onSelect: (name) {
+                                tabRef
+                                    .read(rendererProvider.notifier)
+                                    .playExpression(name);
+                                Navigator.of(sheetContext).pop();
+                              },
+                              onClear: () {
+                                tabRef
+                                    .read(rendererProvider.notifier)
+                                    .clearExpressions();
+                                Navigator.of(sheetContext).pop();
+                              },
+                              onImport: current.isModelLoaded
+                                  ? () {
+                                      Navigator.of(sheetContext).pop();
+                                      if (!context.mounted) return;
+                                      unawaited(
+                                        runExpressionImportFlow(
+                                          context: context,
+                                          ref: ref,
+                                        ),
+                                      );
+                                    }
+                                  : null,
+                              onRename: (name) {
+                                Navigator.of(sheetContext).pop();
+                                if (!context.mounted) return;
+                                unawaited(
+                                  renameImportedExpression(
+                                    context: context,
+                                    ref: ref,
+                                    currentName: name,
+                                  ),
+                                );
+                              },
+                              onDelete: (name) {
+                                Navigator.of(sheetContext).pop();
+                                if (!context.mounted) return;
+                                unawaited(
+                                  deleteImportedExpression(
+                                    context: context,
+                                    ref: ref,
+                                    currentName: name,
+                                  ),
+                                );
+                              },
+                            ),
+                            ParameterPanel(
+                              parameters: current.parameters,
+                              loading:
+                                  current.isModelLoaded &&
+                                  !current.parametersLoaded,
+                              error: current.parametersError,
+                              busy: current.parametersResetting,
+                              modelRepeatOverride: current.modelRepeatOverride,
+                              onOverrideChanged: (parameter, normalized) =>
+                                  tabRef
+                                      .read(rendererProvider.notifier)
+                                      .setParameterOverride(
+                                        parameter.index,
+                                        normalized,
+                                      ),
+                              onOverrideCleared: (parameter) => tabRef
+                                  .read(rendererProvider.notifier)
+                                  .clearParameterOverride(parameter.index),
+                              onRepeatChanged: (parameter, repeat) => tabRef
+                                  .read(rendererProvider.notifier)
+                                  .setParameterRepeat(parameter.index, repeat),
+                              onModelRepeatChanged: (repeat) => unawaited(
+                                tabRef
+                                    .read(rendererProvider.notifier)
+                                    .setModelRepeatOverride(repeat),
+                              ),
+                              onResetAll: () => unawaited(
+                                tabRef
+                                    .read(rendererProvider.notifier)
+                                    .resetParameterSettings(),
+                              ),
+                              onRetry: () => unawaited(
+                                tabRef
+                                    .read(rendererProvider.notifier)
+                                    .loadParameters(),
+                              ),
+                            ),
+                          ],
+                        );
                       },
                     ),
+                  ),
                 ],
               ),
             ),
-            SizedBox(height: MediaQuery.paddingOf(sheetContext).bottom),
-          ],
+          ),
         ),
       );
     },
@@ -1526,6 +2109,24 @@ class _TextureLeafState extends State<_TextureLeaf> {
   int? _cachedTextureId;
   double _lastScale = 1.0;
 
+  /// Forward a widget-local pointer position to the renderer's look-at
+  /// controller.
+  ///
+  /// Position and size share the same space (logical pixels): Rust only uses
+  /// their ratio, so `devicePixelRatio` never enters the math and HiDPI
+  /// layouts behave identically.
+  void _sendLookAt(Offset local, double width, double height) {
+    if (width <= 0 || height <= 0) return;
+    unawaited(
+      widget.notifier.setLookAt(
+        local.dx,
+        local.dy,
+        width.round(),
+        height.round(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
@@ -1546,29 +2147,43 @@ class _TextureLeafState extends State<_TextureLeaf> {
             );
           }
 
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onTap,
-            onScaleStart: (_) {
-              _lastScale = 1.0;
-              widget.notifier.panStart();
-            },
-            onScaleUpdate: (details) {
-              if (details.scale != 1.0) {
-                final incremental = details.scale / _lastScale;
-                widget.notifier.zoom(incremental);
-                _lastScale = details.scale;
-              }
-              widget.notifier.panDelta(
-                details.focalPointDelta.dx,
-                details.focalPointDelta.dy,
-                (w * pixelRatio).round(),
-                (h * pixelRatio).round(),
-              );
-            },
-            onScaleEnd: (_) => widget.notifier.panEnd(),
-            onDoubleTap: () => widget.notifier.resetGesture(),
-            child: SizedBox(width: w, height: h, child: _cachedTexture),
+          return MouseRegion(
+            // The pointer left the surface: recentre the gaze instead of
+            // leaving the model staring at wherever the cursor exited.
+            onExit: (_) => widget.notifier.clearLookAt(),
+            child: Listener(
+              // Gaze follows the pointer: hover for mouse/trackpad, down/move
+              // for touch. The Listener sits outside the GestureDetector so it
+              // observes the raw events without competing in the gesture arena
+              // — pan, zoom and tap keep working unchanged.
+              onPointerHover: (event) => _sendLookAt(event.localPosition, w, h),
+              onPointerDown: (event) => _sendLookAt(event.localPosition, w, h),
+              onPointerMove: (event) => _sendLookAt(event.localPosition, w, h),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onTap,
+                onScaleStart: (_) {
+                  _lastScale = 1.0;
+                  widget.notifier.panStart();
+                },
+                onScaleUpdate: (details) {
+                  if (details.scale != 1.0) {
+                    final incremental = details.scale / _lastScale;
+                    widget.notifier.zoom(incremental);
+                    _lastScale = details.scale;
+                  }
+                  widget.notifier.panDelta(
+                    details.focalPointDelta.dx,
+                    details.focalPointDelta.dy,
+                    (w * pixelRatio).round(),
+                    (h * pixelRatio).round(),
+                  );
+                },
+                onScaleEnd: (_) => widget.notifier.panEnd(),
+                onDoubleTap: () => widget.notifier.resetGesture(),
+                child: SizedBox(width: w, height: h, child: _cachedTexture),
+              ),
+            ),
           );
         },
       ),

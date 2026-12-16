@@ -6,9 +6,9 @@ import 'dart:isolate';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 
 import '../models/package_index.dart';
+import '../util/app_paths.dart';
 
 /// Sidecar file written next to an installed model's content recording
 /// when and from where it was installed.
@@ -430,19 +430,9 @@ class RemotePackageRepo {
     }
   }
 
-  Future<Directory> _modelsDir() async {
-    final base = await getApplicationSupportDirectory();
-    final d = Directory('${base.path}/live2d-viewer/models');
-    if (!await d.exists()) await d.create(recursive: true);
-    return d;
-  }
+  Future<Directory> _modelsDir() => appDataDirectory('models');
 
-  Future<Directory> _tmpDir() async {
-    final base = await getApplicationSupportDirectory();
-    final d = Directory('${base.path}/live2d-viewer/tmp');
-    if (!await d.exists()) await d.create(recursive: true);
-    return d;
-  }
+  Future<Directory> _tmpDir() => appDataDirectory('tmp');
 
   /// Derive a safe temp-file name from a download URL.
   ///

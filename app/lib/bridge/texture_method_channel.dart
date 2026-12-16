@@ -16,7 +16,12 @@ import '../src/rust/render/texture_export.dart';
 ///
 /// Method protocol (kept identical on the C++ side):
 ///   * `register`  — args `{width:int, height:int, native_handle:int}`
-///                   → result `int texture_id` (-1 on failure)
+///                   → result `int texture_id` (-1 on failure, [staleHandle]
+///                   when the NT handle was superseded and the next frame
+///                   should retry)
+///   * `update`    — same args → result the existing `texture_id` (-1 on
+///                   failure; a stale handle is ignored and the current id
+///                   is returned)
 ///   * `mark_frame_available` — args `{texture_id:int}` → result null
 ///   * `unregister` — args `{texture_id:int}` → result null
 ///
@@ -28,6 +33,12 @@ class TextureMethodChannel {
   // Singleton: tests replace the underlying MethodChannel via
   // `setMockMethodCallHandler` rather than swapping this field.
   static final TextureMethodChannel instance = TextureMethodChannel._();
+
+  /// Returned by `register` when the NT handle was already closed by the
+  /// Rust producer (it reallocated the shared texture during a resize before
+  /// the platform thread could duplicate the old handle). The next Updated
+  /// event carries a newer handle; retrying is expected, not an error.
+  static const int staleHandle = -2;
 
   final MethodChannel _channel = const MethodChannel(_channelName);
 

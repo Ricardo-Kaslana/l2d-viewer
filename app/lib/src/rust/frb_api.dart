@@ -6,12 +6,27 @@
 import 'error.dart';
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'render/expression_import.dart';
 import 'render/frame_driver.dart';
+import 'render/motion_import.dart';
+import 'render/parameters.dart';
 import 'render/renderer.dart';
 import 'render/texture_export.dart';
 
 // These functions are ignored because they are not marked as `pub`: `fps_to_frame_micros`, `should_emit_failed`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `drop`
+
+/// Parse a Cubism `motion3.json` payload without modifying the motion library.
+/// Used by the import dialog to show duration/loop/curve metadata and reject
+/// invalid files before anything is written to disk.
+Future<MotionFileInfo> inspectMotion3({required List<int> data}) =>
+    RustLib.instance.api.crateFrbApiInspectMotion3(data: data);
+
+/// Parse a Cubism `exp3.json` payload without modifying the expression library.
+/// Used by the import dialog to show parameter/fade metadata and reject invalid
+/// files before anything is written to disk.
+Future<ExpressionFileInfo> inspectExpression3({required List<int> data}) =>
+    RustLib.instance.api.crateFrbApiInspectExpression3(data: data);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RendererHandle>>
 abstract class RendererHandle implements RustOpaqueInterface {
@@ -27,6 +42,24 @@ abstract class RendererHandle implements RustOpaqueInterface {
     required int height,
   });
 
+  /// Fade out every active expression, returning the model to its motion pose.
+  Future<void> clearExpressions();
+
+  /// Return the gaze to the surface centre. Used when the pointer leaves the
+  /// render surface, where there is no position to normalize.
+  Future<void> clearLookAt();
+
+  /// Release one parameter's pin; the next frame evaluates it normally.
+  Future<void> clearParameterOverride({required int index});
+
+  /// Release every parameter pin (the panel's "reset all").
+  Future<void> clearParameterOverrides();
+
+  /// Release every manual parameter setting: pins, per-parameter repeat
+  /// overrides, and the model-wide repeat override (the panel's "reset
+  /// all").
+  Future<void> clearParameterSettings();
+
   /// Detach the current Android rendering surface.
   ///
   /// This method is only functional on Android. On other platforms it
@@ -39,12 +72,23 @@ abstract class RendererHandle implements RustOpaqueInterface {
 
   Future<List<String>> getMotionGroups();
 
+  /// Snapshot of the loaded model's parameters for the Viewer's parameter
+  /// panel: native ranges, defaults, the value evaluated on the last frame,
+  /// any pending manual override, and the effective repeat flag.
+  ///
+  /// Empty when no model is loaded.
+  Future<List<ParameterSnapshot>> getParameters();
+
   /// Returns `Err(String)` (not `HostError`) deliberately: `HostError`
   /// crosses FRB as an opaque `RustOpaqueInterface` — Dart sees only
   /// `Instance of 'HostErrorImpl'` with no message. Load failures are
   /// user-facing (error banner in the Viewer), so the display string
   /// must survive the bridge.
-  Future<ModelInfo> loadModel({required String path});
+  Future<ModelInfo> loadModel({
+    required String path,
+    required List<ImportedMotionGroup> importedMotions,
+    required List<ImportedExpression> importedExpressions,
+  });
 
   // HINT: Make it `#[frb(sync)]` to let it become the default constructor of Dart class.
   static Future<RendererHandle> newInstance({
@@ -66,6 +110,14 @@ abstract class RendererHandle implements RustOpaqueInterface {
 
   Future<void> panStart();
 
+  /// Start a named expression declared by the loaded model's `model3.json`.
+  ///
+  /// Unknown names are ignored, so a stale selection cannot fail the call.
+  /// The expression stays applied until another one starts or
+  /// [`Self::clear_expressions`] fades it out; it is re-evaluated on top of
+  /// the current motion pose every frame.
+  Future<void> playExpression({required String name});
+
   /// Render the current frame to the off-screen shared D3D12 texture.
   ///
   /// Returns a DTO carrying the NT handle + dimensions suitable for
@@ -77,6 +129,19 @@ abstract class RendererHandle implements RustOpaqueInterface {
   /// rebuilt/dropped. Consumers must `DuplicateHandle` into their own
   /// scope and must never close Rust's original.
   Future<SharedTextureHandle> renderToTexture();
+
+  /// Replace only the imported expressions on the current model. This is
+  /// the hot path after import/rename/delete: no GPU resources are rebuilt.
+  /// Native expressions declared by `model3.json` are never touched.
+  Future<ExpressionSnapshot> replaceImportedExpressions({
+    required List<ImportedExpression> importedExpressions,
+  });
+
+  /// Replace only the imported motion groups on the current model. This is
+  /// the hot path after import/rename/delete: no GPU resources are rebuilt.
+  Future<MotionGroupsSnapshot> replaceImportedMotions({
+    required List<ImportedMotionGroup> importedMotions,
+  });
 
   Future<void> resetGesture();
 
@@ -98,6 +163,48 @@ abstract class RendererHandle implements RustOpaqueInterface {
     required double translateX,
     required double translateY,
   });
+
+  /// Aim the model's gaze at a pointer position inside a `surface_w` x
+  /// `surface_h` region.
+  ///
+  /// The widget supplies widget-local coordinates; only their ratio to the
+  /// surface size matters, so logical and physical pixels are equivalent as
+  /// long as one caller uses one space consistently. The position is
+  /// normalized to Mocari's `[-1, 1]` look-at space (centre origin, positive
+  /// Y up) and clamped, so a drag that leaves the widget pins the gaze at
+  /// the limit.
+  ///
+  /// Locks only the look-at slot, never the renderer mutex, so hover-rate
+  /// calls cannot queue behind a render frame. A zero-sized surface is
+  /// ignored (nothing to normalize against) and keeps the previous target.
+  Future<void> setLookAt({
+    required double x,
+    required double y,
+    required int surfaceW,
+    required int surfaceH,
+  });
+
+  /// Override the repeat flag for every parameter, or restore the model's
+  /// authored flags with `None`.
+  Future<void> setModelRepeatOverride({bool? repeat});
+
+  /// Pin a parameter to a normalized `0.0..=1.0` slider position.
+  ///
+  /// Mocari maps the position onto the model's declared range, so the panel
+  /// never needs to know whether a parameter is measured in degrees or unit
+  /// offsets. The pin survives the animator's per-frame reset to model
+  /// defaults (overrides are re-applied after the controllers and before
+  /// physics) until `clear_parameter_override`. A no-op when no model is
+  /// loaded or the index/position is invalid.
+  Future<void> setParameterOverride({
+    required int index,
+    required double normalized,
+  });
+
+  /// Override one parameter's repeat flag: `Some(true)` wraps out-of-range
+  /// values around its range, `Some(false)` clamps them, and `None` restores
+  /// the flag the model authored.
+  Future<void> setParameterRepeat({required int index, bool? repeat});
 
   /// Set the frame-loop FPS cap. `fps == 0` means unlimited (the worker
   /// skips the inter-frame sleep and ticks as fast as it can). Any other

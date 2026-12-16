@@ -104,10 +104,33 @@ impl Moc3Parts {
         self.parent_part_indices.get(part_index).copied()
     }
 
-    pub(super) fn keyform_binding_band_index(&self, part_index: usize) -> Option<i32> {
-        self.keyform_binding_band_indices.get(part_index).copied()
+    pub(crate) fn hierarchy_order(&self) -> Option<Vec<usize>> {
+        super::parse::hierarchy_order(&self.parent_part_indices)
     }
 
+    pub(super) fn keyform_weights(
+        &self,
+        part: usize,
+        bindings: &Moc3KeyformBindings,
+        values: &[f32],
+    ) -> Option<Vec<(usize, f32)>> {
+        let count = usize::try_from(*self.keyform_counts.get(part)?).ok()?;
+        if count == 0 {
+            return Some(Vec::new());
+        }
+        let begin = usize::try_from(*self.keyform_begin_indices.get(part)?).ok()?;
+        bindings
+            .keyform_slots(*self.keyform_binding_band_indices.get(part)?, count, values)?
+            .into_iter()
+            .map(|slot| Some((begin.checked_add(slot.local_index)?, slot.weight)))
+            .collect()
+    }
+
+    /// Reference-runtime semantics: a part whose keyform band is out of range is
+    /// disabled, which hides every drawable it owns. The released runtime does
+    /// not apply part keyform opacity to rendering, so this check is the only
+    /// part-level visibility signal (see
+    /// `docs/postmortem/2026-07-30-multi-variant-parts-visible.md`).
     pub fn out_of_range(
         &self,
         part_index: usize,
@@ -129,14 +152,11 @@ impl Moc3Parts {
             return Some(1.0);
         }
         let band_index = *self.keyform_binding_band_indices.get(part_index)?;
-        if bindings.band_out_of_range(band_index, parameter_values)? {
-            return Some(0.0);
-        }
         let begin = usize::try_from(*self.keyform_begin_indices.get(part_index)?).ok()?;
         let slots = bindings.keyform_slots(band_index, keyform_count, parameter_values)?;
 
         let mut opacity = 0.0f32;
-        for slot in slots.iter() {
+        for slot in slots {
             let keyform_index = begin.checked_add(slot.local_index)?;
             opacity += *self.keyform_opacities.get(keyform_index)? * slot.weight;
         }
@@ -161,7 +181,7 @@ impl Moc3Parts {
         )?;
 
         let mut draw_order = 0.0f32;
-        for slot in slots.iter() {
+        for slot in slots {
             let keyform_index = begin.checked_add(slot.local_index)?;
             draw_order += *self.keyform_draw_orders.get(keyform_index)? * slot.weight;
         }
@@ -220,5 +240,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn out_of_range_part_hides_its_drawables() {
+        let bindings = Moc3KeyformBindings::from_single_binding(&[1.0], 0.25);
+        let parts =
+            Moc3Parts::from_parts(vec![-1], vec![0], vec![0], vec![1], vec![0.0], vec![1.0]);
+
+        assert_eq!(parts.out_of_range(0, &bindings, &[1.0]), Some(false));
+        assert_eq!(parts.interpolate_opacity(0, &bindings, &[1.0]), Some(1.0));
+
+        // Parameter outside the key range plus tolerance: the part is disabled
+        // and contributes zero opacity to every drawable it owns.
+        assert_eq!(parts.out_of_range(0, &bindings, &[1.25]), Some(true));
+        assert_eq!(parts.interpolate_opacity(0, &bindings, &[1.25]), Some(0.0));
     }
 }

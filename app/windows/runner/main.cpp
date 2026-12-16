@@ -25,9 +25,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
+  // `origin` only selects the monitor when centering; the window is placed
+  // in the middle of that monitor's work area.
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"Live2D Viewer", origin, size)) {
+  if (!window.Create(L"Live2D Viewer", origin, size, /*center=*/true)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

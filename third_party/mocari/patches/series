@@ -1,0 +1,10 @@
+0001-asset-gated-test-fixtures.patch
+0002-build-metadata.patch
+0003-negative-mask-placeholders.patch
+0004-texture-mip-chain.patch
+0005-out-of-range-tolerance.patch
+0006-degenerate-glue-entries.patch
+0007-motion-fade-saved-pose.patch
+0008-batched-vertex-uploads.patch
+0009-motion-meta-fade-times.patch
+0010-serde-json-advisory.patch

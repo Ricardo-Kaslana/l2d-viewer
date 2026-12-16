@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:live2d_viewer/data/remote_package_repo.dart';
+import 'package:live2d_viewer/util/app_paths.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -15,6 +16,7 @@ void main() {
 
     setUp(() {
       tmpBase = Directory.systemTemp.createTempSync('remote_repo_test_');
+      debugApplicationSupportOverride = tmpBase;
       // Stub path_provider so _modelsDir()/_tmpDir() resolve under
       // tmpBase instead of hitting the real platform channel.
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -298,6 +300,7 @@ void main() {
 
     setUp(() {
       tmpBase = Directory.systemTemp.createTempSync('remote_repo_delete_test_');
+      debugApplicationSupportOverride = tmpBase;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             const MethodChannel('plugins.flutter.io/path_provider'),

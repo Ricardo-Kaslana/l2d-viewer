@@ -1,7 +1,12 @@
 pub mod device;
+pub mod expression_import;
+pub mod expressions;
 pub mod fit;
 pub mod frame_driver;
 pub mod gesture;
+pub mod look_at;
+pub mod motion_import;
+pub mod parameters;
 pub mod preflight;
 pub mod renderer;
 pub mod shared_offscreen;

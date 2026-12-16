@@ -1,0 +1,207 @@
+[mocari] Texture mip chain for minified models
+
+Problem: model textures were uploaded with a single mip level and sampled with
+nearest mipmap filtering, so a model drawn smaller than its texture shimmered.
+Change: build a full mip chain at upload time with straight-alpha weighted box
+filtering, and switch minification to trilinear sampling. A plain average would
+bleed the color of fully transparent texels into edge mips.
+Why here: the host draws the model at arbitrary window scale, so sampling
+quality is consumed directly by the renderer.
+Tests: texture::{full_mip_level_count_covers_chain_to_one_pixel,
+       next_mip_weights_color_by_alpha,
+       next_mip_fully_transparent_averages_plain_color,
+       next_mip_handles_odd_dimensions_by_clamping}
+       cargo test --manifest-path third_party/mocari/Cargo.toml --lib --features wgpu
+Upstream: local-only (quality; not proposed upstream)
+
+diff --git a/src/render/wgpu/pipeline.rs b/src/render/wgpu/pipeline.rs
+index abdd5f8..48e85cb 100644
+--- a/src/render/wgpu/pipeline.rs
++++ b/src/render/wgpu/pipeline.rs
+@@ -13,7 +13,8 @@ use super::{
+     },
+     texture::{
+         WgpuClipParams, WgpuMaskParams, WgpuTexture, WgpuTextureError, WgpuTransform,
+-        create_wgpu_clip_params, create_wgpu_mask_params, create_wgpu_transform, rgba8_len,
++        create_wgpu_clip_params, create_wgpu_mask_params, create_wgpu_transform,
++        full_mip_level_count, next_mip_rgba8, rgba8_len,
+     },
+ };
+ 
+@@ -175,7 +176,7 @@ impl WgpuLive2dRenderer {
+             address_mode_w: wgpu::AddressMode::ClampToEdge,
+             mag_filter: wgpu::FilterMode::Linear,
+             min_filter: wgpu::FilterMode::Linear,
+-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
++            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+             ..Default::default()
+         });
+         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+@@ -524,10 +525,11 @@ impl WgpuLive2dRenderer {
+             height,
+             depth_or_array_layers: 1,
+         };
++        let mip_level_count = full_mip_level_count(width, height);
+         let texture = device.create_texture(&wgpu::TextureDescriptor {
+             label: Some("live2d.texture.rgba8"),
+             size,
+-            mip_level_count: 1,
++            mip_level_count,
+             sample_count: 1,
+             dimension: wgpu::TextureDimension::D2,
+             format: wgpu::TextureFormat::Rgba8Unorm,
+@@ -545,6 +547,39 @@ impl WgpuLive2dRenderer {
+             size,
+         );
+ 
++        // Straight-alpha aware CPU downsampling; load-time only. Trilinear
++        // sampling of the chain removes minification shimmer and cuts
++        // texture bandwidth on scaled-down models (mobile GPUs especially).
++        let mut level_bytes: Vec<u8> = Vec::new();
++        let mut level_width = width;
++        let mut level_height = height;
++        for level in 1..mip_level_count {
++            let source: &[u8] = if level == 1 { rgba } else { &level_bytes };
++            let (next, next_width, next_height) = next_mip_rgba8(source, level_width, level_height);
++            queue.write_texture(
++                wgpu::TexelCopyTextureInfo {
++                    texture: &texture,
++                    mip_level: level,
++                    origin: wgpu::Origin3d::ZERO,
++                    aspect: wgpu::TextureAspect::All,
++                },
++                &next,
++                wgpu::TexelCopyBufferLayout {
++                    offset: 0,
++                    bytes_per_row: Some(next_width * 4),
++                    rows_per_image: Some(next_height),
++                },
++                wgpu::Extent3d {
++                    width: next_width,
++                    height: next_height,
++                    depth_or_array_layers: 1,
++                },
++            );
++            level_bytes = next;
++            level_width = next_width;
++            level_height = next_height;
++        }
++
+         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+         let bind_group = self.create_texture_bind_group(device, &view);
+ 
+diff --git a/src/render/wgpu/texture.rs b/src/render/wgpu/texture.rs
+index b99693c..7999fbd 100644
+--- a/src/render/wgpu/texture.rs
++++ b/src/render/wgpu/texture.rs
+@@ -301,3 +301,110 @@ pub(super) fn rgba8_len(width: u32, height: u32) -> Result<usize, WgpuTextureErr
+ 
+     Ok(len)
+ }
++
++/// Number of mip levels in a full chain down to 1×1.
++pub(super) fn full_mip_level_count(width: u32, height: u32) -> u32 {
++    32 - width.max(height).leading_zeros()
++}
++
++/// Downsamples one RGBA8 mip level into the next (half size, 2×2 box filter).
++///
++/// Live2D textures use straight (non-premultiplied) alpha, so color channels
++/// are weighted by alpha before averaging: a plain average would bleed the
++/// color of fully transparent texels into edge mips and produce dark fringes.
++pub(super) fn next_mip_rgba8(src: &[u8], src_width: u32, src_height: u32) -> (Vec<u8>, u32, u32) {
++    let dst_width = (src_width / 2).max(1);
++    let dst_height = (src_height / 2).max(1);
++    let mut dst = vec![0u8; dst_width as usize * dst_height as usize * 4];
++
++    for y in 0..dst_height {
++        let sy0 = (y * 2).min(src_height - 1);
++        let sy1 = (y * 2 + 1).min(src_height - 1);
++        for x in 0..dst_width {
++            let sx0 = (x * 2).min(src_width - 1);
++            let sx1 = (x * 2 + 1).min(src_width - 1);
++
++            let mut rgb_weighted = [0u32; 3];
++            let mut rgb_plain = [0u32; 3];
++            let mut alpha_sum = 0u32;
++            for (sx, sy) in [(sx0, sy0), (sx1, sy0), (sx0, sy1), (sx1, sy1)] {
++                let offset = ((sy * src_width + sx) * 4) as usize;
++                let alpha = u32::from(src[offset + 3]);
++                for channel in 0..3 {
++                    let value = u32::from(src[offset + channel]);
++                    rgb_weighted[channel] += value * alpha;
++                    rgb_plain[channel] += value;
++                }
++                alpha_sum += alpha;
++            }
++
++            let out = ((y * dst_width + x) * 4) as usize;
++            for channel in 0..3 {
++                dst[out + channel] =
++                    match (rgb_weighted[channel] + alpha_sum / 2).checked_div(alpha_sum) {
++                        Some(weighted) => weighted as u8,
++                        // Fully transparent quad: keep a plain color average so
++                        // the (invisible) color stays stable instead of black.
++                        None => ((rgb_plain[channel] + 2) / 4) as u8,
++                    };
++            }
++            dst[out + 3] = ((alpha_sum + 2) / 4) as u8;
++        }
++    }
++
++    (dst, dst_width, dst_height)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{full_mip_level_count, next_mip_rgba8};
++
++    #[test]
++    fn full_mip_level_count_covers_chain_to_one_pixel() {
++        assert_eq!(full_mip_level_count(1, 1), 1);
++        assert_eq!(full_mip_level_count(2, 2), 2);
++        assert_eq!(full_mip_level_count(4096, 2048), 13);
++        assert_eq!(full_mip_level_count(5, 3), 3);
++    }
++
++    #[test]
++    fn next_mip_weights_color_by_alpha() {
++        // Opaque white + three transparent black texels: a plain average
++        // would give dark gray, alpha weighting must keep the color white.
++        let src = [
++            255, 255, 255, 255, // opaque white
++            0, 0, 0, 0, // transparent black
++            0, 0, 0, 0, //
++            0, 0, 0, 0, //
++        ];
++        let (dst, w, h) = next_mip_rgba8(&src, 2, 2);
++        assert_eq!((w, h), (1, 1));
++        assert_eq!(&dst[0..3], &[255, 255, 255]);
++        assert_eq!(dst[3], 64); // 255 / 4, rounded
++    }
++
++    #[test]
++    fn next_mip_fully_transparent_averages_plain_color() {
++        let src = [
++            10, 20, 30, 0, //
++            10, 20, 30, 0, //
++            10, 20, 30, 0, //
++            10, 20, 30, 0, //
++        ];
++        let (dst, _, _) = next_mip_rgba8(&src, 2, 2);
++        assert_eq!(&dst[..], &[10, 20, 30, 0]);
++    }
++
++    #[test]
++    fn next_mip_handles_odd_dimensions_by_clamping() {
++        // 3×1 → 1×1; the third column is dropped, edge texels clamp.
++        let src = [
++            100, 100, 100, 255, //
++            200, 200, 200, 255, //
++            0, 0, 0, 255, //
++        ];
++        let (dst, w, h) = next_mip_rgba8(&src, 3, 1);
++        assert_eq!((w, h), (1, 1));
++        assert_eq!(&dst[..], &[150, 150, 150, 255]);
++    }
++}

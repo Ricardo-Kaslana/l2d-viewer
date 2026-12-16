@@ -1,16 +1,23 @@
 use crate::{
     Result,
-    core::{KeyformAxis, SmallBuf, compute_keyform_axis_interval, for_each_keyform_runtime_slot},
+    core::{
+        KeyformAxis, compute_active_keyform_axis_interval, expand_keyform_runtime_slots,
+        keyform_axis_in_range,
+    },
 };
 
 use super::{
     Moc3CountInfo, Moc3Header, Moc3SectionOffsets,
-    parse::{invalid_moc3, read_f32_section, read_i32_section, to_usize},
+    blend_shapes::{BlendShapeScratch, EvaluatedBlendShapes, Moc3BlendShapes},
+    parse::{
+        invalid_moc3, read_f32_section, read_i32_section, read_i32_section_or_default, to_usize,
+    },
 };
 
 const PARAMETER_MAX_VALUES_SLOT: usize = 51;
 const PARAMETER_MIN_VALUES_SLOT: usize = 52;
 const PARAMETER_DEFAULT_VALUES_SLOT: usize = 53;
+const PARAMETER_REPEATS_SLOT: usize = 54;
 const PARAMETER_DECIMAL_PLACES_SLOT: usize = 55;
 const PARAMETER_BINDING_BEGIN_INDICES_SLOT: usize = 56;
 const KEYFORM_BINDING_INDICES_SLOT: usize = 72;
@@ -25,6 +32,8 @@ pub struct Moc3KeyformBindings {
     parameter_min_values: Vec<f32>,
     parameter_max_values: Vec<f32>,
     parameter_default_values: Vec<f32>,
+    parameter_repeats: Vec<i32>,
+    /// Per-parameter key-range tolerance, `10^-decimal_places`.
     parameter_snap_eps: Vec<f32>,
     binding_parameter_indices: Vec<usize>,
     keyform_binding_indices: Vec<i32>,
@@ -33,20 +42,46 @@ pub struct Moc3KeyformBindings {
     keys_begin_indices: Vec<i32>,
     keys_counts: Vec<i32>,
     key_values: Vec<f32>,
+    blend_shapes: Moc3BlendShapes,
 }
 
-#[derive(Debug, Copy, Clone, Default, PartialEq)]
+#[derive(Debug, Copy, Clone, PartialEq)]
 pub(super) struct Moc3KeyformSlot {
     pub(super) local_index: usize,
     pub(super) weight: f32,
 }
 
-/// Slot list for one keyform band evaluation. Inline capacity 8 covers up to
-/// three active axes (`1 << 3`) without touching the heap; per-frame hot
-/// paths call [`Moc3KeyformBindings::keyform_slots`] hundreds of times.
-pub(super) type Moc3KeyformSlots = SmallBuf<Moc3KeyformSlot, 8>;
-
 impl Moc3KeyformBindings {
+    /// Reference-runtime key-range tolerance: `10^-decimal_places`.
+    ///
+    /// The section is optional in older MOC3 revisions; the fallback (decimal
+    /// places 3) matches the fixed tolerance the released runtime uses.
+    fn snap_epsilon(decimal_places: i32) -> f32 {
+        0.1f32.powi(decimal_places)
+    }
+
+    /// Test-only constructor: one parameter driven by one binding whose key
+    /// list is `keys`, with `epsilon` as the parameter's snap tolerance.
+    #[cfg(test)]
+    pub(crate) fn from_single_binding(keys: &[f32], epsilon: f32) -> Self {
+        let keys_count = i32::try_from(keys.len()).expect("key count fits in i32");
+        Self {
+            parameter_min_values: vec![0.0],
+            parameter_max_values: vec![1.0],
+            parameter_default_values: vec![keys.first().copied().unwrap_or(0.0)],
+            parameter_repeats: vec![0],
+            parameter_snap_eps: vec![epsilon],
+            binding_parameter_indices: vec![0],
+            keyform_binding_indices: vec![0],
+            band_begin_indices: vec![0],
+            band_counts: vec![1],
+            keys_begin_indices: vec![0],
+            keys_counts: vec![keys_count],
+            key_values: keys.to_vec(),
+            blend_shapes: Moc3BlendShapes::default(),
+        }
+    }
+
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let header = Moc3Header::parse(bytes)?;
         let offsets = Moc3SectionOffsets::parse(bytes)?;
@@ -69,17 +104,35 @@ impl Moc3KeyformBindings {
         )
         .ok_or_else(|| invalid_moc3("invalid parameter binding begin indices"))?;
 
+        let key_values = read_f32_section(
+            bytes,
+            &offsets,
+            KEY_VALUES_SLOT,
+            to_usize(counts.keys(), "key count")?,
+            endianness,
+        )?;
+        let blend_shapes = Moc3BlendShapes::parse(bytes, header, &offsets, &counts, &key_values)?;
+
         Ok(Self {
             binding_parameter_indices,
-            parameter_snap_eps: read_i32_section(
+            parameter_repeats: read_i32_section_or_default(
+                bytes,
+                &offsets,
+                PARAMETER_REPEATS_SLOT,
+                parameter_count,
+                endianness,
+                0,
+            )?,
+            parameter_snap_eps: read_i32_section_or_default(
                 bytes,
                 &offsets,
                 PARAMETER_DECIMAL_PLACES_SLOT,
                 parameter_count,
                 endianness,
+                3,
             )?
             .into_iter()
-            .map(|dp| 0.1f32.powi(dp))
+            .map(Self::snap_epsilon)
             .collect(),
             parameter_min_values: read_f32_section(
                 bytes,
@@ -140,13 +193,8 @@ impl Moc3KeyformBindings {
                 to_usize(counts.parameter_bindings(), "keyform binding count")?,
                 endianness,
             )?,
-            key_values: read_f32_section(
-                bytes,
-                &offsets,
-                KEY_VALUES_SLOT,
-                to_usize(counts.keys(), "key count")?,
-                endianness,
-            )?,
+            key_values,
+            blend_shapes,
         })
     }
 
@@ -162,9 +210,37 @@ impl Moc3KeyformBindings {
         &self.parameter_max_values
     }
 
+    /// Returns the repeat flags authored in the model, in parameter order.
+    pub fn parameter_repeats(&self) -> &[i32] {
+        &self.parameter_repeats
+    }
+
+    pub(super) fn evaluate_blend_shapes<'a>(
+        &'a self,
+        parameter_values: &[f32],
+        scratch: &'a mut BlendShapeScratch,
+    ) -> Option<EvaluatedBlendShapes<'a>> {
+        self.blend_shapes
+            .evaluate(&self.key_values, parameter_values, scratch)
+    }
+
+    pub(super) fn add_band_parameters(&self, band: i32, parameters: &mut Vec<usize>) {
+        if let Some(bindings) = self.band_keyform_bindings(band) {
+            parameters.extend(bindings.iter().filter_map(|&binding| {
+                usize::try_from(binding)
+                    .ok()
+                    .and_then(|index| self.binding_parameter_indices.get(index).copied())
+            }));
+        }
+    }
+
+    pub(super) fn blend_shape_parameters(&self) -> impl Iterator<Item = usize> + '_ {
+        self.blend_shapes.parameter_indices()
+    }
+
     pub fn default_keyform_index(&self, band_index: i32, keyform_count: usize) -> Option<usize> {
         self.keyform_slots(band_index, keyform_count, &self.parameter_default_values)?
-            .iter()
+            .into_iter()
             .max_by(|left, right| left.weight.total_cmp(&right.weight))
             .map(|slot| slot.local_index)
     }
@@ -174,34 +250,31 @@ impl Moc3KeyformBindings {
         band_index: i32,
         keyform_count: usize,
         parameter_values: &[f32],
-    ) -> Option<Moc3KeyformSlots> {
+    ) -> Option<Vec<Moc3KeyformSlot>> {
         if keyform_count == 0 {
             return None;
         }
 
-        let single_slot = || {
-            let mut slots = Moc3KeyformSlots::new();
-            slots.push(Moc3KeyformSlot {
+        if band_index < 0 {
+            return Some(vec![Moc3KeyformSlot {
                 local_index: 0,
                 weight: 1.0,
-            });
-            slots
+            }]);
+        }
+
+        let bindings = match self.band_keyform_bindings(band_index) {
+            Some(bindings) => bindings,
+            None if keyform_count == 1 => &[],
+            None => return None,
         };
-
-        if keyform_count == 1 {
-            return Some(single_slot());
-        }
-
-        if band_index < 0 {
-            return Some(single_slot());
-        }
-
-        let bindings = self.band_keyform_bindings(band_index)?;
         if bindings.is_empty() {
-            return Some(single_slot());
+            return Some(vec![Moc3KeyformSlot {
+                local_index: 0,
+                weight: 1.0,
+            }]);
         }
 
-        let mut axes = SmallBuf::<KeyformAxis, 4>::new();
+        let mut axes = Vec::with_capacity(bindings.len());
         let mut stride = 1usize;
         for &binding_index in bindings {
             let binding_index = usize::try_from(binding_index).ok()?;
@@ -211,7 +284,16 @@ impl Moc3KeyformBindings {
                 .get(parameter_index)
                 .copied()
                 .unwrap_or(0.0);
-            let interval = compute_keyform_axis_interval(keys, parameter_value)?;
+            let tolerance = self
+                .parameter_snap_eps
+                .get(parameter_index)
+                .copied()
+                .unwrap_or(0.001);
+            let Some(interval) =
+                compute_active_keyform_axis_interval(keys, parameter_value, tolerance)
+            else {
+                return Some(Vec::new());
+            };
             let active_index = interval.left_index() + usize::from(interval.t() != 0.0);
             if active_index >= keys.len() {
                 return None;
@@ -224,50 +306,22 @@ impl Moc3KeyformBindings {
             stride = stride.checked_mul(keys.len())?;
         }
 
-        let mut slots = Moc3KeyformSlots::new();
-        let mut in_range = true;
-        for_each_keyform_runtime_slot(&axes, |slot| {
-            if slot.flat_index() < keyform_count {
-                slots.push(Moc3KeyformSlot {
+        let slots = expand_keyform_runtime_slots(&axes)
+            .into_iter()
+            .map(|slot| {
+                (slot.flat_index() < keyform_count).then_some(Moc3KeyformSlot {
                     local_index: slot.flat_index(),
                     weight: slot.weight(),
-                });
-            } else {
-                in_range = false;
-            }
-        });
-        in_range.then_some(slots)
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(slots)
     }
 
-    /// Calls `f` with every parameter index bound to `band_index`.
-    ///
-    /// Used to build the dirty-tracking dependency map. Negative bands and
-    /// invalid metadata contribute no parameter dependencies.
-    pub(super) fn for_each_band_parameter_index(&self, band_index: i32, mut f: impl FnMut(usize)) {
-        let Some(bindings) = self.band_keyform_bindings(band_index) else {
-            return;
-        };
-        for &binding_index in bindings {
-            let Ok(binding_index) = usize::try_from(binding_index) else {
-                continue;
-            };
-            if let Some(&parameter_index) = self.binding_parameter_indices.get(binding_index) {
-                f(parameter_index);
-            }
-        }
-    }
-
-    fn band_keyform_bindings(&self, band_index: i32) -> Option<&[i32]> {
-        let band_index = usize::try_from(band_index).ok()?;
-        let begin = usize::try_from(*self.band_begin_indices.get(band_index)?).ok()?;
-        let len = usize::try_from(*self.band_counts.get(band_index)?).ok()?;
-        self.keyform_binding_indices
-            .get(begin..begin.checked_add(len)?)
-    }
-
-    /// Reference-runtime semantics: an element whose keyform band has any
-    /// parameter binding evaluated outside its key range (± the parameter's
-    /// snap epsilon, 10^-decimal_places) is disabled and must not be drawn.
+    /// Reference-runtime semantics: a keyform band is out of range when any
+    /// parameter binding driving it has a value outside its key range plus the
+    /// parameter's snap tolerance. Consumers disable the band's art mesh, part,
+    /// or deformer instead of clamping to the nearest keyform.
     pub(super) fn band_out_of_range(
         &self,
         band_index: i32,
@@ -285,27 +339,24 @@ impl Moc3KeyformBindings {
                 .get(parameter_index)
                 .copied()
                 .unwrap_or(0.0);
-            let eps = self
+            let tolerance = self
                 .parameter_snap_eps
                 .get(parameter_index)
                 .copied()
                 .unwrap_or(0.001);
-            // The single/multi-key boundary asymmetry (multi-key lower
-            // bound uses `<`, everything else `<=`/`>=`) transcribes the
-            // reference runtime verbatim (src/model.c:695; see
-            // docs/postmortem/2026-07-30-multi-variant-parts-visible.md).
-            // Validated by per-drawable ground-truth diff — do not
-            // "symmetrize" without re-running that diff.
-            let outside = match keys {
-                [] => false,
-                [key] => value <= key - eps || value >= key + eps,
-                [first, .., last] => value < first - eps || value >= last + eps,
-            };
-            if outside {
+            if !keyform_axis_in_range(keys, value, tolerance) {
                 return Some(true);
             }
         }
         Some(false)
+    }
+
+    fn band_keyform_bindings(&self, band_index: i32) -> Option<&[i32]> {
+        let band_index = usize::try_from(band_index).ok()?;
+        let begin = usize::try_from(*self.band_begin_indices.get(band_index)?).ok()?;
+        let len = usize::try_from(*self.band_counts.get(band_index)?).ok()?;
+        self.keyform_binding_indices
+            .get(begin..begin.checked_add(len)?)
     }
 
     fn binding_keys(&self, binding_index: usize) -> Option<&[f32]> {
@@ -409,5 +460,58 @@ mod tests {
                 "binding maps to out-of-range parameter {parameter} (count {parameter_count})"
             );
         }
+    }
+
+    #[test]
+    fn snap_epsilon_matches_parameter_decimal_places() {
+        assert_eq!(Moc3KeyformBindings::snap_epsilon(0), 1.0);
+        assert!((Moc3KeyformBindings::snap_epsilon(1) - 0.1).abs() < 1e-6);
+        assert!((Moc3KeyformBindings::snap_epsilon(2) - 0.01).abs() < 1e-6);
+        assert!((Moc3KeyformBindings::snap_epsilon(3) - 0.001).abs() < 1e-6);
+        assert!((Moc3KeyformBindings::snap_epsilon(4) - 0.0001).abs() < 1e-8);
+    }
+
+    #[test]
+    fn single_key_binding_disables_outside_snap_tolerance() {
+        // Reference runtime: a one-key band excludes both endpoints once the
+        // tolerance is applied.
+        let bindings = Moc3KeyformBindings::from_single_binding(&[1.0], 0.25);
+
+        assert_eq!(bindings.band_out_of_range(0, &[1.0]), Some(false));
+        assert_eq!(bindings.band_out_of_range(0, &[0.7501]), Some(false));
+        assert_eq!(bindings.band_out_of_range(0, &[1.2499]), Some(false));
+
+        assert_eq!(bindings.band_out_of_range(0, &[0.75]), Some(true));
+        assert_eq!(bindings.band_out_of_range(0, &[1.25]), Some(true));
+        assert_eq!(bindings.band_out_of_range(0, &[0.0]), Some(true));
+
+        // Out-of-range bands evaluate to no active keyform, which is what the
+        // mesh and deformer paths use to disable the element.
+        assert_eq!(bindings.keyform_slots(0, 1, &[1.25]).unwrap(), []);
+    }
+
+    #[test]
+    fn multi_key_binding_keeps_reference_boundary_asymmetry() {
+        // The reference runtime uses a strict lower bound (`<`) but an
+        // inclusive upper bound (`>=`). "Symmetrizing" these comparisons
+        // changes which multi-variant parts are visible; see
+        // docs/postmortem/2026-07-30-multi-variant-parts-visible.md.
+        let bindings = Moc3KeyformBindings::from_single_binding(&[0.5, 1.0, 1.5], 0.25);
+
+        assert_eq!(bindings.band_out_of_range(0, &[0.25]), Some(false));
+        assert_eq!(bindings.band_out_of_range(0, &[0.2499]), Some(true));
+        assert_eq!(bindings.band_out_of_range(0, &[1.0]), Some(false));
+        assert_eq!(bindings.band_out_of_range(0, &[1.7499]), Some(false));
+        assert_eq!(bindings.band_out_of_range(0, &[1.75]), Some(true));
+    }
+
+    #[test]
+    fn empty_or_unbound_band_is_never_out_of_range() {
+        let empty = Moc3KeyformBindings::from_single_binding(&[], 0.25);
+        assert_eq!(empty.band_out_of_range(0, &[99.0]), Some(false));
+        // Negative bands mean "no binding" for the reference runtime.
+        assert_eq!(empty.band_out_of_range(-1, &[99.0]), Some(false));
+        // A band index past the band table cannot be evaluated.
+        assert_eq!(empty.band_out_of_range(7, &[99.0]), None);
     }
 }

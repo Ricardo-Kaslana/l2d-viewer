@@ -1,0 +1,4 @@
+{
+  "_comment": "Copy to test-models.json (git-ignored) and edit the paths. Relative paths resolve against this file. Only 'directory' is usually needed; 'model' and 'stress' override what the scan picks.",
+  "directory": "D:/Live2D/models"
+}

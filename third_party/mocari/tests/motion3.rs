@@ -2,9 +2,9 @@ use mocari::{
     Error,
     json::{Motion3, MotionPoint, MotionSegment},
     json::{
-        apply_motion_fade, easing_sine, motion_fade_in_weight, motion_fade_out_weight,
-        parameter_curve_fade_weight,
+        easing_sine, motion_fade_in_weight, motion_fade_out_weight, parameter_curve_fade_weight,
     },
+    motion::MotionPlayer,
 };
 
 #[test]
@@ -218,8 +218,79 @@ fn parameter_curve_fade_matches_framework_override_rules() {
 }
 
 #[test]
-fn applies_motion_fade_to_source_and_target_values() {
-    assert_eq!(apply_motion_fade(2.0, 10.0, 0.25), 4.0);
+fn motion_fades_are_read_from_the_metadata_the_artist_authors() {
+    // `motion3.json` v3 stores the fade times in `Meta`. Every shipped motion
+    // declares `0.0`, an instant cut; reading only the top-level pair made
+    // every one of them fade from the previous pose over a second, which the
+    // viewer sees as limbs turning transparent while a motion change blends
+    // through a pose the artist never keyed.
+    let v3 = Motion3::from_json_str(
+        r#"{
+            "Version": 3,
+            "Meta": {
+                "Duration": 1.0,
+                "Fps": 30.0,
+                "Loop": true,
+                "FadeInTime": 0.0,
+                "FadeOutTime": 0.0
+            },
+            "Curves": []
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(v3.meta().fade_in_time(), Some(0.0));
+    assert_eq!(v3.meta().fade_out_time(), Some(0.0));
+    assert_eq!(v3.fade_in_time(), 0.0);
+    assert_eq!(v3.fade_out_time(), 0.0);
+    let mut player = MotionPlayer::new(v3);
+    player.tick(1.0 / 60.0);
+    assert_eq!(player.fade_weight(), 1.0);
+
+    let meta = Motion3::from_json_str(
+        r#"{
+            "Version": 3,
+            "Meta": { "Duration": 1.0, "Fps": 30.0, "Loop": false, "FadeInTime": 0.5 },
+            "Curves": []
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(meta.fade_in_time(), 0.5);
+    assert_eq!(meta.fade_out_time(), 1.0);
+
+    // Older files declare the same fields at the top level.
+    let top_level = Motion3::from_json_str(
+        r#"{
+            "Version": 3,
+            "FadeInTime": 0.25,
+            "FadeOutTime": 1.5,
+            "Meta": { "Duration": 1.0, "Fps": 30.0, "Loop": false },
+            "Curves": []
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(top_level.meta().fade_in_time(), None);
+    assert_eq!(top_level.fade_in_time(), 0.25);
+    assert_eq!(top_level.fade_out_time(), 1.5);
+
+    // The metadata wins when a file carries both layouts.
+    let both = Motion3::from_json_str(
+        r#"{
+            "Version": 3,
+            "FadeInTime": 9.0,
+            "FadeOutTime": 9.0,
+            "Meta": {
+                "Duration": 1.0,
+                "Fps": 30.0,
+                "Loop": false,
+                "FadeInTime": 0.0,
+                "FadeOutTime": 0.0
+            },
+            "Curves": []
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(both.fade_in_time(), 0.0);
+    assert_eq!(both.fade_out_time(), 0.0);
 }
 
 #[test]

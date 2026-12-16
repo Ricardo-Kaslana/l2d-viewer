@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,16 +8,23 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:live2d_viewer/data/settings_repo.dart';
 import 'package:live2d_viewer/pages/viewer_page.dart';
+import 'package:live2d_viewer/providers/expression_library_provider.dart';
 import 'package:live2d_viewer/providers/model_provider.dart';
+import 'package:live2d_viewer/providers/motion_library_provider.dart';
 import 'package:live2d_viewer/providers/renderer_provider.dart';
 import 'package:live2d_viewer/src/rust/render/frame_driver.dart';
+import 'package:live2d_viewer/src/rust/render/parameters.dart';
 import 'package:live2d_viewer/src/rust/render/texture_export.dart';
 import 'package:live2d_viewer/widgets/error_banner.dart';
+
+import 'support/empty_motion_library_repository.dart';
+import 'support/expression_library_repository.dart';
 
 /// Fake [RendererApi] with controllable behavior for viewer page tests.
 class _FakeRendererApi implements RendererApi {
   _FakeRendererApi({
     this.motionGroups = const [],
+    this.expressions = const [],
     this.loadCompleter,
     this.shouldThrow = false,
     this.frameEvents = const [],
@@ -24,8 +32,19 @@ class _FakeRendererApi implements RendererApi {
   });
 
   List<String> motionGroups;
+  List<String> expressions;
+  List<String> importedExpressionNames = const [];
   Completer<void>? loadCompleter;
   bool shouldThrow;
+
+  /// Expressions the viewer asked the fake to start, in call order.
+  final List<String> playedExpressions = [];
+
+  /// Number of clear-expression calls.
+  int clearExpressionCalls = 0;
+
+  /// Motion groups the viewer asked the fake to trigger, in call order.
+  final List<String> triggeredMotions = [];
 
   /// When `true`, the fake frame stream stays open after emitting
   /// [frameEvents], keeping `isFrameLoopRunning` true (needed to assert
@@ -42,14 +61,51 @@ class _FakeRendererApi implements RendererApi {
   Future<void> initialize() async {}
 
   @override
-  Future<ModelLoadResult> loadModel(String path) async {
+  Future<ModelLoadResult> loadModel(
+    String path, {
+    List<MotionGroupInput> importedMotions = const [],
+    List<ExpressionInput> importedExpressions = const [],
+  }) async {
     if (loadCompleter != null) {
       await loadCompleter!.future;
     }
     if (shouldThrow) {
       throw StateError('renderer boom');
     }
-    return ModelLoadResult(motionGroups: motionGroups);
+    final importedNames = importedMotions.map((g) => g.name).toList();
+    return ModelLoadResult(
+      motionGroups: [...motionGroups, ...importedNames],
+      importedMotionGroups: importedNames,
+      expressions: expressions,
+      importedExpressions: importedExpressionNames,
+    );
+  }
+
+  @override
+  Future<ExpressionsResult> replaceImportedExpressions(
+    List<ExpressionInput> importedExpressions,
+  ) async {
+    importedExpressionNames = importedExpressions.map((e) => e.name).toList();
+    return ExpressionsResult(
+      expressions: [...expressions, ...importedExpressionNames],
+      importedExpressions: importedExpressionNames,
+      activeExpression: null,
+    );
+  }
+
+  @override
+  Future<MotionGroupsResult> replaceImportedMotions(
+    List<MotionGroupInput> importedMotions,
+  ) async {
+    final importedNames = importedMotions.map((g) => g.name).toList();
+    motionGroups = [
+      ...motionGroups.where((g) => !importedNames.contains(g)),
+      ...importedNames,
+    ];
+    return MotionGroupsResult(
+      motionGroups: motionGroups,
+      importedMotionGroups: importedNames,
+    );
   }
 
   @override
@@ -57,6 +113,17 @@ class _FakeRendererApi implements RendererApi {
     if (triggerMotionError != null) {
       throw triggerMotionError!;
     }
+    triggeredMotions.add(group);
+  }
+
+  @override
+  Future<void> playExpression(String name) async {
+    playedExpressions.add(name);
+  }
+
+  @override
+  Future<void> clearExpressions() async {
+    clearExpressionCalls++;
   }
 
   /// When non-null, [triggerMotion] throws this error. Used by the F7
@@ -89,6 +156,58 @@ class _FakeRendererApi implements RendererApi {
 
   @override
   Future<void> panEnd() async {}
+
+  /// Look-at samples forwarded by the surface's pointer handlers, in order.
+  final List<(double, double, int, int)> lookAtCalls = [];
+  int clearLookAtCalls = 0;
+
+  @override
+  Future<void> setLookAt(double x, double y, int surfaceW, int surfaceH) async {
+    lookAtCalls.add((x, y, surfaceW, surfaceH));
+  }
+
+  @override
+  Future<void> clearLookAt() async {
+    clearLookAtCalls++;
+  }
+
+  /// Parameter snapshot handed to the parameter panel.
+  List<ParameterSnapshot> parameters = const [];
+
+  /// Slider positions forwarded by the parameter panel, in order.
+  final List<(int, double)> parameterOverrides = [];
+  final List<int> clearedParameterOverrides = [];
+  int clearParameterSettingsCalls = 0;
+  final List<(int, bool?)> parameterRepeats = [];
+  final List<bool?> modelRepeatOverrides = [];
+
+  @override
+  Future<List<ParameterSnapshot>> getParameters() async => parameters;
+
+  @override
+  Future<void> setParameterOverride(int index, double normalized) async {
+    parameterOverrides.add((index, normalized));
+  }
+
+  @override
+  Future<void> clearParameterOverride(int index) async {
+    clearedParameterOverrides.add(index);
+  }
+
+  @override
+  Future<void> clearParameterSettings() async {
+    clearParameterSettingsCalls++;
+  }
+
+  @override
+  Future<void> setParameterRepeat(int index, bool? repeat) async {
+    parameterRepeats.add((index, repeat));
+  }
+
+  @override
+  Future<void> setModelRepeatOverride(bool? repeat) async {
+    modelRepeatOverrides.add(repeat);
+  }
 
   @override
   Future<void> resize(int width, int height) async {}
@@ -168,6 +287,12 @@ Widget _harness({
 }) {
   final overrides = <Override>[
     rendererApiProvider.overrideWith((_) => rendererApi),
+    motionLibraryRepoProvider.overrideWith(
+      (_) => EmptyMotionLibraryRepository(),
+    ),
+    expressionLibraryRepoProvider.overrideWith(
+      (_) => InMemoryExpressionLibraryRepository(),
+    ),
     modelRepositoryProvider.overrideWith((_) => _EmptyModelRepository()),
   ];
   if (showFps) {
@@ -446,6 +571,90 @@ void main() {
   );
 
   testWidgets(
+    'pointer hover aims the gaze at the position inside the render surface',
+    (tester) async {
+      const textureChannel = MethodChannel('live2d_viewer/texture');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(textureChannel, (call) async {
+            if (call.method == 'register') return 7;
+            return null;
+          });
+
+      final api = _FakeRendererApi(
+        motionGroups: ['Idle'],
+        frameEvents: [
+          FrameEvent.initial(width: 64, height: 64),
+          FrameEvent.updated(_handle()),
+          FrameEvent.updated(_handle()),
+        ],
+      );
+      await tester.pumpWidget(
+        _harness(
+          rendererApi: api,
+          selectedModelPath: '/models/test/test_model.model3.json',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final surface = tester.getRect(find.byType(Texture));
+      expect(surface.width, greaterThan(0));
+      expect(surface.height, greaterThan(0));
+
+      // Hover a quarter of the way in from the left edge, vertically centred.
+      final probe = Offset(
+        surface.left + surface.width * 0.25,
+        surface.top + surface.height * 0.5,
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: probe);
+      await mouse.moveTo(probe);
+      await tester.pump();
+
+      // The widget forwards widget-local coordinates plus the size of the same
+      // space; Rust only uses the ratio (centre origin, positive Y up), so the
+      // horizontal sample must land at 0.25 and the vertical one at the centre.
+      expect(api.lookAtCalls, isNotEmpty);
+      final (x, y, w, h) = api.lookAtCalls.last;
+      expect(x / w, closeTo(0.25, 0.02));
+      expect(y / h, closeTo(0.5, 0.02));
+      expect(w, surface.width.round());
+      expect(h, surface.height.round());
+
+      // Leaving the surface recentres the gaze instead of leaving the model
+      // staring at the exit point.
+      await mouse.removePointer();
+      await tester.pump();
+      expect(api.clearLookAtCalls, 1);
+    },
+  );
+
+  testWidgets('losing focus recentres the gaze', (tester) async {
+    final api = _FakeRendererApi(
+      motionGroups: ['Idle'],
+      frameEvents: [
+        FrameEvent.initial(width: 64, height: 64),
+        FrameEvent.updated(_handle()),
+      ],
+    );
+    await tester.pumpWidget(
+      _harness(
+        rendererApi: api,
+        selectedModelPath: '/models/test/test_model.model3.json',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+
+    expect(
+      api.clearLookAtCalls,
+      1,
+      reason: 'a backgrounded app must not keep the last pointer target',
+    );
+  });
+
+  testWidgets(
     'live surface shows the current model name badge (suffix stripped)',
     (tester) async {
       const textureChannel = MethodChannel('live2d_viewer/texture');
@@ -652,6 +861,209 @@ void main() {
 
       // Drain the 4s auto-hide timer armed by the button press so no
       // timer is left pending at teardown.
+      await tester.pump(const Duration(seconds: 5));
+    },
+  );
+
+  testWidgets(
+    'Faces button opens the expression tab and plays through the bridge',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final api = _FakeRendererApi(
+        motionGroups: ['Idle'],
+        expressions: ['Smile', 'Sad'],
+      );
+      await tester.pumpWidget(
+        _harness(
+          rendererApi: api,
+          selectedModelPath: '/models/test/test_model.model3.json',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Faces'), findsOneWidget);
+      // Badge carries the expression count.
+      expect(find.text('2'), findsOneWidget);
+
+      await tester.tap(find.text('Faces'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(Tab, 'Expressions'), findsOneWidget);
+      expect(find.text('Expressions (2)'), findsOneWidget);
+      expect(find.text('Smile'), findsOneWidget);
+      expect(find.text('Sad'), findsOneWidget);
+      // Import action is available for the loaded model.
+      expect(find.byTooltip('Import expressions'), findsOneWidget);
+
+      // Selecting an expression reaches the bridge and closes the sheet.
+      await tester.tap(find.text('Smile'));
+      await tester.pumpAndSettle();
+      expect(api.playedExpressions, ['Smile']);
+      expect(find.text('Expressions (2)'), findsNothing);
+
+      // Reopening shows the active row; the header action clears it.
+      await tester.tap(find.text('Faces'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Clear expression'), findsOneWidget);
+      await tester.tap(find.byTooltip('Clear expression'));
+      await tester.pumpAndSettle();
+      expect(api.clearExpressionCalls, 1);
+
+      // Drain the 4s auto-hide timer armed by the button presses.
+      await tester.pump(const Duration(seconds: 5));
+    },
+  );
+
+  testWidgets('Shift+digit triggers an expression instead of a motion', (
+    tester,
+  ) async {
+    final api = _FakeRendererApi(
+      motionGroups: ['Idle', 'Wave'],
+      expressions: ['Happy', 'Sad'],
+    );
+    await tester.pumpWidget(
+      _harness(
+        rendererApi: api,
+        selectedModelPath: '/models/test/test_model.model3.json',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+
+    expect(api.playedExpressions, ['Sad']);
+    expect(api.triggeredMotions, isEmpty);
+
+    // The unshifted digit still selects a motion group.
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    await tester.pumpAndSettle();
+    expect(api.triggeredMotions, ['Idle']);
+    expect(api.playedExpressions, ['Sad']);
+  });
+
+  testWidgets(
+    'wide sidebar lists expressions below motions and plays them inline',
+    (tester) async {
+      final api = _FakeRendererApi(
+        motionGroups: ['Idle'],
+        expressions: ['Smile', 'Sad'],
+      );
+      await tester.pumpWidget(
+        _harness(
+          rendererApi: api,
+          selectedModelPath: '/models/test/test_model.model3.json',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The standalone sidebar button is gone; the list replaces it.
+      expect(find.widgetWithText(OutlinedButton, 'Expressions'), findsNothing);
+      expect(find.text('Motions (1)'), findsOneWidget);
+      expect(find.text('Expressions (2)'), findsOneWidget);
+      expect(find.byTooltip('Collapse motion list'), findsOneWidget);
+      expect(find.byTooltip('Collapse expression list'), findsOneWidget);
+      expect(find.byTooltip('Import motions'), findsOneWidget);
+      expect(find.byTooltip('Import expressions'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Expressions (2)')).dy,
+        greaterThan(tester.getTopLeft(find.text('Motions (1)')).dy),
+      );
+
+      // Both lists play directly from their rows.
+      await tester.tap(find.text('Idle'));
+      await tester.pumpAndSettle();
+      expect(api.triggeredMotions, ['Idle']);
+
+      await tester.ensureVisible(find.text('Smile'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Smile'));
+      await tester.pumpAndSettle();
+      expect(api.playedExpressions, ['Smile']);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+
+      // The expression list collapses independently of the motion list.
+      await tester.ensureVisible(find.byTooltip('Collapse expression list'));
+      await tester.tap(find.byTooltip('Collapse expression list'));
+      await tester.pumpAndSettle();
+      expect(find.text('Smile'), findsNothing);
+      expect(find.text('Expressions (2)'), findsWidgets);
+      expect(find.text('Tap to expand'), findsOneWidget);
+      expect(find.text('Motions (1)'), findsOneWidget);
+
+      // Reopening the list keeps the active expression and can clear it.
+      await tester.tap(find.byTooltip('Expand expression list'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      await tester.tap(find.byTooltip('Clear expression'));
+      await tester.pumpAndSettle();
+      expect(api.clearExpressionCalls, 1);
+    },
+  );
+
+  testWidgets(
+    'parameter tab in the control sheet pins a parameter through the bridge',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final api = _FakeRendererApi(motionGroups: ['Idle'])
+        ..parameters = [
+          ParameterSnapshot(
+            index: 0,
+            id: 'ParamAngleX',
+            minimum: -30,
+            maximum: 30,
+            defaultValue: 0,
+            value: 0,
+            repeat: false,
+          ),
+        ];
+      await tester.pumpWidget(
+        _harness(
+          rendererApi: api,
+          selectedModelPath: '/models/test/test_model.model3.json',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Motions'));
+      await tester.pumpAndSettle();
+
+      // The sheet carries both surfaces behind one entry point.
+      expect(find.widgetWithText(Tab, 'Parameters'), findsOneWidget);
+      await tester.tap(find.widgetWithText(Tab, 'Parameters'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('ParamAngleX'), findsOneWidget);
+      expect(find.text('0 pinned / 1'), findsOneWidget);
+
+      // Dragging the slider pins the parameter: the panel forwards a
+      // normalized position and the provider takes it to the bridge.
+      await tester.drag(find.byType(Slider), const Offset(40, 0));
+      await tester.pumpAndSettle();
+      expect(api.parameterOverrides, isNotEmpty);
+      expect(api.parameterOverrides.last.$1, 0);
+      expect(api.parameterOverrides.last.$2, greaterThan(0.5));
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(
+        api.parameterOverrides.last.$2,
+        closeTo(slider.value, 1e-6),
+        reason: 'the bridge must receive the exact normalized slider position',
+      );
+      expect(find.text('1 pinned / 1'), findsOneWidget);
+
+      // Reset all releases every pin and the model-wide repeat override.
+      await tester.tap(find.text('Reset all'));
+      await tester.pumpAndSettle();
+      expect(api.clearParameterSettingsCalls, 1);
+      expect(find.text('0 pinned / 1'), findsOneWidget);
+
       await tester.pump(const Duration(seconds: 5));
     },
   );

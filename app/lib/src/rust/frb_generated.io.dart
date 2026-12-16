@@ -10,7 +10,10 @@ import 'error.dart';
 import 'frb_api.dart';
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
+import 'render/expression_import.dart';
 import 'render/frame_driver.dart';
+import 'render/motion_import.dart';
+import 'render/parameters.dart';
 import 'render/renderer.dart';
 import 'render/texture_export.dart';
 
@@ -86,10 +89,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  bool dco_decode_bool(dynamic raw);
+
+  @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  double dco_decode_box_autoadd_f_32(dynamic raw);
+
+  @protected
   (double, double) dco_decode_box_autoadd_record_f_32_f_32(dynamic raw);
 
   @protected
   SharedTextureHandle dco_decode_box_autoadd_shared_texture_handle(dynamic raw);
+
+  @protected
+  ExpressionFileInfo dco_decode_expression_file_info(dynamic raw);
+
+  @protected
+  ExpressionSnapshot dco_decode_expression_snapshot(dynamic raw);
 
   @protected
   double dco_decode_f_32(dynamic raw);
@@ -101,7 +119,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FrameEvent dco_decode_frame_event(dynamic raw);
 
   @protected
+  ImportedExpression dco_decode_imported_expression(dynamic raw);
+
+  @protected
+  ImportedMotionGroup dco_decode_imported_motion_group(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<ImportedExpression> dco_decode_list_imported_expression(dynamic raw);
+
+  @protected
+  List<ImportedMotionGroup> dco_decode_list_imported_motion_group(dynamic raw);
+
+  @protected
+  List<ParameterSnapshot> dco_decode_list_parameter_snapshot(dynamic raw);
+
+  @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -110,7 +146,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ModelInfo dco_decode_model_info(dynamic raw);
 
   @protected
+  MotionFileInfo dco_decode_motion_file_info(dynamic raw);
+
+  @protected
+  MotionGroupsSnapshot dco_decode_motion_groups_snapshot(dynamic raw);
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_32(dynamic raw);
+
+  @protected
   (double, double)? dco_decode_opt_box_autoadd_record_f_32_f_32(dynamic raw);
+
+  @protected
+  ParameterSnapshot dco_decode_parameter_snapshot(dynamic raw);
 
   @protected
   (double, double) dco_decode_record_f_32_f_32(dynamic raw);
@@ -192,12 +246,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_box_autoadd_f_32(SseDeserializer deserializer);
+
+  @protected
   (double, double) sse_decode_box_autoadd_record_f_32_f_32(
     SseDeserializer deserializer,
   );
 
   @protected
   SharedTextureHandle sse_decode_box_autoadd_shared_texture_handle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExpressionFileInfo sse_decode_expression_file_info(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExpressionSnapshot sse_decode_expression_snapshot(
     SseDeserializer deserializer,
   );
 
@@ -211,7 +284,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FrameEvent sse_decode_frame_event(SseDeserializer deserializer);
 
   @protected
+  ImportedExpression sse_decode_imported_expression(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ImportedMotionGroup sse_decode_imported_motion_group(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<ImportedExpression> sse_decode_list_imported_expression(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ImportedMotionGroup> sse_decode_list_imported_motion_group(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ParameterSnapshot> sse_decode_list_parameter_snapshot(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -220,9 +321,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ModelInfo sse_decode_model_info(SseDeserializer deserializer);
 
   @protected
+  MotionFileInfo sse_decode_motion_file_info(SseDeserializer deserializer);
+
+  @protected
+  MotionGroupsSnapshot sse_decode_motion_groups_snapshot(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer);
+
+  @protected
   (double, double)? sse_decode_opt_box_autoadd_record_f_32_f_32(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ParameterSnapshot sse_decode_parameter_snapshot(SseDeserializer deserializer);
 
   @protected
   (double, double) sse_decode_record_f_32_f_32(SseDeserializer deserializer);
@@ -254,9 +375,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
-
-  @protected
-  bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -323,6 +441,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_record_f_32_f_32(
     (double, double) self,
     SseSerializer serializer,
@@ -331,6 +458,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_shared_texture_handle(
     SharedTextureHandle self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_expression_file_info(
+    ExpressionFileInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_expression_snapshot(
+    ExpressionSnapshot self,
     SseSerializer serializer,
   );
 
@@ -344,7 +483,40 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_frame_event(FrameEvent self, SseSerializer serializer);
 
   @protected
+  void sse_encode_imported_expression(
+    ImportedExpression self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_imported_motion_group(
+    ImportedMotionGroup self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_imported_expression(
+    List<ImportedExpression> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_imported_motion_group(
+    List<ImportedMotionGroup> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_parameter_snapshot(
+    List<ParameterSnapshot> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -356,8 +528,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_model_info(ModelInfo self, SseSerializer serializer);
 
   @protected
+  void sse_encode_motion_file_info(
+    MotionFileInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_motion_groups_snapshot(
+    MotionGroupsSnapshot self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_record_f_32_f_32(
     (double, double)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_parameter_snapshot(
+    ParameterSnapshot self,
     SseSerializer serializer,
   );
 
@@ -396,9 +595,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_bool(bool self, SseSerializer serializer);
 }
 
 // Section: wire_class

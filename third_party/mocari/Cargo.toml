@@ -1,6 +1,6 @@
 [package]
 name = "mocari"
-version = "0.4.0"
+version = "0.4.2"
 edition = "2024"
 description = "A pure Rust Live2D/Cubism-compatible runtime"
 license = "MIT"
@@ -20,7 +20,7 @@ wgpu = ["dep:wgpu"]
 image = { version = "0.25.9", default-features = false, features = ["png"] }
 png = { version = "0.18.1", features = ["zlib-rs"] }
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.150"
+serde_json = "1.0.156"
 thiserror = "2"
 wgpu = { version = "30.0.0", features = ["noop"], optional = true }
 

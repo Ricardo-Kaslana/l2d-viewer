@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:live2d_viewer/bridge/texture_method_channel.dart';
 import 'package:live2d_viewer/providers/renderer_provider.dart';
 import 'package:live2d_viewer/src/rust/render/frame_driver.dart';
 import 'package:live2d_viewer/src/rust/render/texture_export.dart';
@@ -108,6 +109,187 @@ void main() {
 
     // The Flutter texture id survives the handle swap.
     expect(container.read(rendererProvider).textureId, 11);
+  });
+
+  test(
+    'a stale update keeps the texture and retries on the next frame',
+    () async {
+      // Regression for rapid window resizes: Rust reallocates the D3D12
+      // texture and closes the old NT handle before the platform thread can
+      // duplicate it. The runner reports `staleHandle`; the notifier must keep
+      // the registered texture and retry with the newest handle instead of
+      // clearing `textureId` and showing a permanent error banner.
+      var staleUpdates = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(textureChannel, (call) async {
+            if (call.method == 'register') return 11;
+            if (call.method == 'update') {
+              staleUpdates++;
+              return staleUpdates == 1 ? TextureMethodChannel.staleHandle : 11;
+            }
+            return null;
+          });
+
+      final first = SharedTextureHandle(
+        width: 64,
+        height: 64,
+        nativeHandle: BigInt.from(0x1234),
+      );
+      final stale = SharedTextureHandle(
+        width: 128,
+        height: 128,
+        nativeHandle: BigInt.from(0x5678),
+      );
+      final newest = SharedTextureHandle(
+        width: 256,
+        height: 256,
+        nativeHandle: BigInt.from(0x9ABC),
+      );
+      final api = _SequencedRendererApi([
+        FrameEvent.updated(first),
+        FrameEvent.updated(stale),
+        FrameEvent.updated(newest),
+      ]);
+
+      final container = ProviderContainer(
+        overrides: [rendererApiProvider.overrideWithValue(api)],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(rendererProvider.notifier).startFrameLoop();
+      for (var i = 0; i < 10; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      expect(staleUpdates, 2, reason: 'the newest handle must be retried');
+      final state = container.read(rendererProvider);
+      expect(state.textureId, 11);
+      expect(state.status, isNot(RendererStatus.error));
+      expect(state.errorMessage, isNull);
+    },
+  );
+
+  test('a stale initial register retries silently on the next frame', () async {
+    var registerCalls = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(textureChannel, (call) async {
+          if (call.method == 'register') {
+            registerCalls++;
+            return registerCalls == 1 ? TextureMethodChannel.staleHandle : 11;
+          }
+          return null;
+        });
+
+    final handle = SharedTextureHandle(
+      width: 64,
+      height: 64,
+      nativeHandle: BigInt.from(0x1234),
+    );
+    final api = _SequencedRendererApi([
+      FrameEvent.updated(handle),
+      FrameEvent.updated(handle),
+    ]);
+
+    final container = ProviderContainer(
+      overrides: [rendererApiProvider.overrideWithValue(api)],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(rendererProvider.notifier).startFrameLoop();
+    for (var i = 0; i < 8; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    expect(registerCalls, 2);
+    final state = container.read(rendererProvider);
+    expect(state.textureId, 11);
+    expect(state.status, isNot(RendererStatus.error));
+    expect(state.errorMessage, isNull);
+  });
+
+  test(
+    'a failed update keeps the texture visible without an error banner',
+    () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(textureChannel, (call) async {
+            if (call.method == 'register') return 11;
+            if (call.method == 'update') return -1;
+            return null;
+          });
+
+      final first = SharedTextureHandle(
+        width: 64,
+        height: 64,
+        nativeHandle: BigInt.from(0x1234),
+      );
+      final reallocated = SharedTextureHandle(
+        width: 128,
+        height: 128,
+        nativeHandle: BigInt.from(0x5678),
+      );
+      final api = _SequencedRendererApi([
+        FrameEvent.updated(first),
+        FrameEvent.updated(reallocated),
+      ]);
+
+      final container = ProviderContainer(
+        overrides: [rendererApiProvider.overrideWithValue(api)],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(rendererProvider.notifier).startFrameLoop();
+      for (var i = 0; i < 8; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      final state = container.read(rendererProvider);
+      expect(state.textureId, 11);
+      expect(state.status, isNot(RendererStatus.error));
+      expect(state.errorMessage, isNull);
+    },
+  );
+
+  test('a successful register clears a previous register error', () async {
+    var registerCalls = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(textureChannel, (call) async {
+          if (call.method == 'register') {
+            registerCalls++;
+            return registerCalls == 1 ? -1 : 11;
+          }
+          return null;
+        });
+
+    final first = SharedTextureHandle(
+      width: 64,
+      height: 64,
+      nativeHandle: BigInt.from(0x1234),
+    );
+    final second = SharedTextureHandle(
+      width: 128,
+      height: 128,
+      nativeHandle: BigInt.from(0x5678),
+    );
+    final api = _SequencedRendererApi([
+      FrameEvent.updated(first),
+      FrameEvent.updated(second),
+    ]);
+
+    final container = ProviderContainer(
+      overrides: [rendererApiProvider.overrideWithValue(api)],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(rendererProvider.notifier).startFrameLoop();
+    for (var i = 0; i < 10; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    expect(registerCalls, 2);
+    final state = container.read(rendererProvider);
+    expect(state.textureId, 11);
+    expect(state.status, RendererStatus.ready);
+    expect(state.errorMessage, isNull);
   });
 
   test('an unchanged native handle does not re-register or update', () async {

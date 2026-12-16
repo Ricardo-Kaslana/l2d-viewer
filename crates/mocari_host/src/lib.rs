@@ -9,6 +9,12 @@ pub mod hit;
 pub mod manifest;
 pub mod model;
 pub mod render;
+/// Licensed-model asset resolution for the local, ignored test suites.
+///
+/// Not part of the Flutter bridge: `frb_api` is the control surface, this
+/// module only helps developers point `cargo test -- --ignored` at real
+/// models (see `docs/MODELS.md`).
+pub mod test_support;
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")

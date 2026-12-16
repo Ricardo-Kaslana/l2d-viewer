@@ -1,0 +1,46 @@
+[mocari] Raise the serde_json floor past RUSTSEC-2026-0659
+
+Problem: upstream 0.4.2 pins `serde_json` 1.0.150 in its Cargo.toml and
+Cargo.lock. 1.0.150 is affected by RUSTSEC-2026-0659: deserializing a JSON
+object directly into a map with a bool key type can produce a non-UTF-8 error
+message (serde-rs/json#1364). `cargo deny check advisories` on
+`third_party/mocari/Cargo.toml` fails on it, which blocks the release gate.
+Change: raise the manifest constraint to 1.0.156 (the first fixed release) and
+re-resolve the lockfile to 1.0.157, the version the workspace already uses.
+Why here: the vendored tree is rebuilt from the crate plus patches/series, and
+Cargo.lock is a hashed build product, so the lock change has to be a patch for
+`scripts/vendor-mocari.sh --verify` to reproduce it.
+Tests: cargo deny --manifest-path third_party/mocari/Cargo.toml check licenses
+advisories bans sources
+Upstream: upstream-PR candidate (advisory fix, no behavior change)
+Refs: https://rustsec.org/advisories/RUSTSEC-2026-0659
+
+diff --git a/Cargo.toml b/Cargo.toml
+index c7b21ae..2cd5b68 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -20,7 +20,7 @@ wgpu = ["dep:wgpu"]
+ image = { version = "0.25.9", default-features = false, features = ["png"] }
+ png = { version = "0.18.1", features = ["zlib-rs"] }
+ serde = { version = "1.0.228", features = ["derive"] }
+-serde_json = "1.0.150"
++serde_json = "1.0.156"
+ thiserror = "2"
+ wgpu = { version = "30.0.0", features = ["noop"], optional = true }
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 7de7a9c..9230af0 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1608,9 +1608,9 @@ dependencies = [
+
+ [[package]]
+ name = "serde_json"
+-version = "1.0.150"
++version = "1.0.157"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9"
++checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+ dependencies = [
+  "itoa",
+  "memchr",

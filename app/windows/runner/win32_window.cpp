@@ -18,6 +18,14 @@ namespace {
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 
+// Minimum width, in logical pixels, of the top-level window's client
+// area. 480dp keeps the shell usable in its single-column layout while
+// still preventing the extreme narrow widths where the bottom control
+// bar and side pane overlap. See `AdaptiveLayout.compactBreakpoint`
+// (720dp) in `app/lib/widgets/adaptive_layout.dart` for the two-pane
+// threshold.
+constexpr int kMinClientWidth = 480;
+
 /// Registry key for app theme preference.
 ///
 /// A value of 0 indicates apps should use dark mode. A non-zero or missing
@@ -122,7 +130,8 @@ Win32Window::~Win32Window() {
 
 bool Win32Window::Create(const std::wstring& title,
                          const Point& origin,
-                         const Size& size) {
+                         const Size& size,
+                         bool center) {
   Destroy();
 
   const wchar_t* window_class =
@@ -134,11 +143,33 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
-  HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
-      Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
-      nullptr, nullptr, GetModuleHandle(nullptr), this);
+  const int window_width = Scale(size.width, scale_factor);
+  const int window_height = Scale(size.height, scale_factor);
+
+  int window_x = Scale(origin.x, scale_factor);
+  int window_y = Scale(origin.y, scale_factor);
+  if (center) {
+    // Center in the work area (excludes the taskbar) of the monitor that
+    // |origin| points at, so a window opened on a secondary display lands
+    // on that display. Clamp to the work area's top-left corner when the
+    // requested size is larger than the screen.
+    MONITORINFO monitor_info = {sizeof(MONITORINFO)};
+    if (GetMonitorInfo(monitor, &monitor_info)) {
+      const RECT& work = monitor_info.rcWork;
+      const int work_width = work.right - work.left;
+      const int work_height = work.bottom - work.top;
+      window_x = work.left + (work_width > window_width
+                                  ? (work_width - window_width) / 2
+                                  : 0);
+      window_y = work.top + (work_height > window_height
+                                 ? (work_height - window_height) / 2
+                                 : 0);
+    }
+  }
+
+  HWND window = CreateWindow(window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
+                             window_x, window_y, window_width, window_height,
+                             nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
     return false;
@@ -195,6 +226,31 @@ Win32Window::MessageHandler(HWND hwnd,
       SetWindowPos(hwnd, nullptr, newRectSize->left, newRectSize->top, newWidth,
                    newHeight, SWP_NOZORDER | SWP_NOACTIVATE);
 
+      return 0;
+    }
+    case WM_GETMINMAXINFO: {
+      // Clamp the minimum tracking width so the desktop window cannot be
+      // dragged narrower than kMinClientWidth logical pixels. Without
+      // this the user can shrink the window until the two-pane shell
+      // collapses and the controls overlap.
+      auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+      UINT dpi = FlutterDesktopGetDpiForHWND(hwnd);
+      if (dpi == 0) dpi = 96;
+      const int min_client_width = Scale(kMinClientWidth, dpi / 96.0);
+
+      // Derive the non-client frame from the window style rather than
+      // from GetWindowRect/GetClientRect: WM_GETMINMAXINFO also arrives
+      // during CreateWindow, before the client area has been laid out.
+      RECT frame = {0, 0, 0, 0};
+      AdjustWindowRectEx(&frame,
+                         static_cast<DWORD>(GetWindowLongPtr(hwnd, GWL_STYLE)),
+                         FALSE,
+                         static_cast<DWORD>(GetWindowLongPtr(hwnd, GWL_EXSTYLE)));
+      const LONG min_window_width =
+          static_cast<LONG>(min_client_width + (frame.right - frame.left));
+      if (info->ptMinTrackSize.x < min_window_width) {
+        info->ptMinTrackSize.x = min_window_width;
+      }
       return 0;
     }
     case WM_SIZE: {

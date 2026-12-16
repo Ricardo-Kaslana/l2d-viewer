@@ -21,9 +21,14 @@ if [ -n "$forbidden_paths" ]; then
 fi
 
 private_refs="$(
+  # Documented placeholders are exempt: the Windows app-data path is quoted as
+  # `C:\Users\<user>`, and the path tests use the conventional `C:\Users\alice`.
+  # The `.codegraph/` line in `.gitignore` is local tooling config, not a
+  # reference to a private path. Anything else still fails the check.
   git grep -nI -E \
     'abeikelongbi|AzurLane|dev\.local|\.codegraph|\.superpowers|\.claude|C:\\Users|D:\\Development|/Users/|/home/' \
-    -- ':!scripts/check-public-tree.sh' ':!third_party/mocari/**' ||
+    -- ':!scripts/check-public-tree.sh' ':!third_party/mocari/**' |
+    grep -Ev 'C:\\Users\\<user>|C:\\Users\\alice|^\.gitignore:[0-9]+:\.codegraph/$' ||
     true
 )"
 if [ -n "$private_refs" ]; then
