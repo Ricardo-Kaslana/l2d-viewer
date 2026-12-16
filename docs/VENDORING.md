@@ -81,7 +81,7 @@ Rules are numbered so reviews and postmortems can cite them.
 | **S2** | Same as S1, with every local patch having an upstream issue or PR, and ≤ 2 remaining | Low | long-term |
 | **S3** | Dedicated fork with allocated maintenance budget | Highest, explicit decision | escape hatch |
 
-The project is at **S1**: nine patches on the 0.4.2 baseline, replay verified
+The project is at **S1**: ten patches on the 0.4.2 baseline, replay verified
 byte for byte against the constructed tree. Section 17 records the migration,
 the 0.4.2 upgrade, and the remaining gaps.
 
@@ -447,7 +447,7 @@ Remaining work, in order:
 | Dependency contract | edition 2024, `wgpu` 30.0.0, optional `wgpu` feature |
 | Integration point | root `Cargo.toml` `[patch.crates-io]` → `third_party/mocari` |
 | Pinned archive | `third_party/mocari/upstream/mocari-0.4.2.crate` (checksum above) |
-| Patch set | `third_party/mocari/patches/series`, nine patches |
+| Patch set | `third_party/mocari/patches/series`, ten patches |
 
 Upstream publishes no CHANGELOG, so release notes are derived from crate
 diffs; record what was reviewed in `UPSTREAM.md` rather than trusting memory.

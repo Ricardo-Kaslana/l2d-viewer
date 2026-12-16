@@ -60,6 +60,7 @@ crate because upstream ships a few CRLF files.
 | `0007-motion-fade-saved-pose` | `animation.rs`, `motion.rs` | `animation::tests::a_looping_fade_blends_from_the_saved_pose_not_the_model_default`, `animation::tests::a_motion_change_keeps_channels_the_new_motion_does_not_drive` (asset-gated) | upstream-PR candidate |
 | `0008-batched-vertex-uploads` | `render/wgpu/{buffers,draw}.rs`, `tests/wgpu_renderer.rs` | `buffers::tests::vertex_spans_are_contiguous_and_upload_aligned`, `buffers::tests::stage_vertex_update_reports_only_changed_bytes` | local-only (performance; upstream-issue candidate) |
 | `0009-motion-meta-fade-times` | `json/motion3.rs`, `tests/motion3.rs` | `motion_fades_are_read_from_the_metadata_the_artist_authors` | upstream-PR candidate |
+| `0010-serde-json-advisory` | `Cargo.toml`, `Cargo.lock` | `cargo deny check advisories` on the vendored manifest | upstream-PR candidate |
 
 Every patch is independently applicable and keeps `cargo check --lib` green;
 no bundling exception is in force. The fixture patch is first so later stages
@@ -203,6 +204,17 @@ This revives the byte-span idea of the retired `0004-renderer-buffer-uploads`
 patch on top of 0.4.2's per-drawable revision gating; the two mechanisms
 compose (gate first, batch second).
 
+### serde_json advisory (RUSTSEC-2026-0659)
+
+Upstream 0.4.2 pins `serde_json` 1.0.150. That release can build a non-UTF-8
+error message when a JSON object is deserialized straight into a map with a bool
+key type (`serde-rs/json#1364`), and `cargo deny check advisories` on the
+vendored manifest fails on it. The application never uses that map shape, but
+the release gate runs the check and a vendored tree should not carry a known
+advisory. `0010` raises the manifest floor to 1.0.156, the first fixed release,
+and re-resolves `Cargo.lock` to 1.0.157 — the version the workspace lock already
+pins. No code changes; the runtime behavior is unchanged.
+
 ### Offscreen compositing (host integration, no vendor patch)
 
 0.4.2 renders the model through `WgpuModelRenderer`: it owns mesh buffers,
@@ -265,8 +277,9 @@ assets to be placed in the gitignored `third_party/mocari/assets/` directory.
 - **After the port.** `0006-degenerate-glue-entries` was added on 2026-12-11
   from a corpus sweep finding, then `0007` (motion fades), `0008` (batched
   uploads), and `0009` (motion fade metadata) on 2026-12-12 from a playback and
-  frame-rate report, so the tree carries nine patches; the table above is the
-  current list, this record is history.
+  frame-rate report, and `0010` (serde_json advisory) on 2026-12-16 when the
+  release gate ran the vendored deny check, so the tree carries ten patches; the
+  table above is the current list, this record is history.
 - **Gates.** `bash scripts/vendor-mocari.sh --verify`,
   `cargo test --manifest-path third_party/mocari/Cargo.toml --lib` (9 passed,
   8 ignored; 15 passed, 8 ignored with `--features wgpu`), the manifest guard,

@@ -8,12 +8,12 @@
 # baseline-source   = "crates.io"
 # upstream-git-sha1 = "7146a333ed4926feff8a2da62da5eed7fc84c51e"
 # crate-sha256      = "bbd5383908832a6d680f1c25d21055727cbd598d0b7b685ca767570b02535371"
-# patch-set         = "patches/series (stage 1, 9 patches)"
+# patch-set         = "patches/series (stage 1, 10 patches)"
 # hashed-scope      = "src/, tests/, examples/, Cargo.toml, Cargo.lock"
 # excluded          = "README.md, LICENSE, UPSTREAM.md, VENDOR.lock, target/"
 
-sha256 ad2e583356f9d2c0744c66668d4cb9493d160ee718d9721a937f74688007c4d6  Cargo.lock
-sha256 5b6225e4b4b2b82af58aa8e4cd9c7884246f66522ac40af252c90eaca8033f3c  Cargo.toml
+sha256 067e61796ae0be4bd63c2c8c898164970093f887bb8ecc3e2ebc428704cb4452  Cargo.lock
+sha256 ba37ee2bd90d518d10b94717a0461c632df5d41ee12df27e50d3b153adeed166  Cargo.toml
 sha256 e7fae1907af79e4159fda8f1af9d7864a5f84cd6013a3d19c5a901d027ee510d  examples/show_model.rs
 sha256 45a1900248359c60c5c8d15dad76404e433741e1954c9abec2e28d18945247fe  src/animation.rs
 sha256 16531d02f21ac5b4ff8f2cffe6c36b938b33753535a957226b46bfc8632feb5f  src/assets.rs

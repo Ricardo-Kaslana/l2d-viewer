@@ -7,3 +7,4 @@
 0007-motion-fade-saved-pose.patch
 0008-batched-vertex-uploads.patch
 0009-motion-meta-fade-times.patch
+0010-serde-json-advisory.patch
