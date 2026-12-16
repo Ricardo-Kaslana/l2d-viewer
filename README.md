@@ -8,7 +8,7 @@ wgpu, and the platform graphics APIs provide the model runtime and renderer.
 > sponsored by, or certified by Live2D Inc. "Live2D" and "Cubism" are
 > trademarks or registered trademarks of their respective owners.
 
-> **Version 0.2.1.** This is an MVP. Windows and Android rendering are working,
+> **Version 0.3.0.** This is an MVP. Windows and Android rendering are working,
 > but audio, hit-area input, store-ready signing, and automated GPU coverage
 > are not complete. See [`docs/STATUS.md`](docs/STATUS.md).
 

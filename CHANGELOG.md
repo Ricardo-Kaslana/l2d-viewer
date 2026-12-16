@@ -7,6 +7,8 @@ The project intends to use semantic versioning for tagged releases.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
 ### Added
 
 - Expressions can now be imported like motions. The **Expressions** tab gains
@@ -69,13 +71,6 @@ The project intends to use semantic versioning for tagged releases.
   failures with their reason, and exits non-zero so the command can gate a
   corpus check. `--frames N` renders several frames per model to exercise the
   incremental update path. It found the glue defect fixed below.
-
-### Changed
-
-- The desktop viewer sidebar now lists expressions directly below the motion
-  list instead of behind an **Expressions** button in the Gestures section.
-  Expression rows play on tap and both lists can be collapsed independently;
-  the expression header keeps the import, clear, and collapse actions.
 
 ### Fixed
 
@@ -193,6 +188,10 @@ The project intends to use semantic versioning for tagged releases.
 
 ### Changed
 
+- The desktop viewer sidebar now lists expressions directly below the motion
+  list instead of behind an **Expressions** button in the Gestures section.
+  Expression rows play on tap and both lists can be collapsed independently;
+  the expression header keeps the import, clear, and collapse actions.
 - Model playback now uses Mocari's motion manager and animator: motions
   crossfade by priority, the idle group resumes after a triggered motion
   finishes, and eye-blink and breathing controllers run continuously. The

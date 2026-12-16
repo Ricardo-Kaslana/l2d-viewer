@@ -1,6 +1,6 @@
 # Project Status
 
-- **Snapshot:** 2026-12-12, version 0.2.1+5
+- **Snapshot:** 2026-12-16, version 0.3.0+6
 - **Basis:** current source tree and tests. Historical plans are not treated as
   evidence of completion.
 - **Stage:** MVP with working Windows and Android rendering and a
